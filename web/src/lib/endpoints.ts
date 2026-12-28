@@ -125,6 +125,34 @@ export const paths = {
     delete: `${API_V1}/transcriptions/delete`,
     byId: (id: string) => `${API_V1}/transcriptions/${encodeURIComponent(id)}`,
   },
+  workflowLab: {
+    items: `${API_V1}/workflow-lab/items`,
+    item: (id: string) => `${API_V1}/workflow-lab/items/${encodeURIComponent(id)}`,
+    transcribe: (id: string) =>
+      `${API_V1}/workflow-lab/items/${encodeURIComponent(id)}/transcribe`,
+    transcript: (id: string) =>
+      `${API_V1}/workflow-lab/items/${encodeURIComponent(id)}/transcript`,
+    analyzeFrames: (id: string) =>
+      `${API_V1}/workflow-lab/items/${encodeURIComponent(id)}/analyze-frames`,
+    frame: (id: string, filename: string) =>
+      `${API_V1}/workflow-lab/items/${encodeURIComponent(id)}/frames/${encodeURIComponent(filename)}`,
+    capabilities: `${API_V1}/workflow-lab/capabilities`,
+    generateSkill: (id: string) =>
+      `${API_V1}/workflow-lab/items/${encodeURIComponent(id)}/generate-skill`,
+    skillDraft: (id: string) =>
+      `${API_V1}/workflow-lab/items/${encodeURIComponent(id)}/skill-draft`,
+    skillDraftZip: (id: string) =>
+      `${API_V1}/workflow-lab/items/${encodeURIComponent(id)}/skill-draft.zip`,
+    acpAgents: `${API_V1}/workflow-lab/acp/agents`,
+    acpAgent: (agentId: string) =>
+      `${API_V1}/workflow-lab/acp/agents/${encodeURIComponent(agentId)}`,
+    acpSessionEvents: (sessionId: string) =>
+      `${API_V1}/workflow-lab/acp/sessions/${encodeURIComponent(sessionId)}/events`,
+    acpSessionCancel: (sessionId: string) =>
+      `${API_V1}/workflow-lab/acp/sessions/${encodeURIComponent(sessionId)}/cancel`,
+    acpPermission: (sessionId: string, requestId: string) =>
+      `${API_V1}/workflow-lab/acp/sessions/${encodeURIComponent(sessionId)}/permissions/${encodeURIComponent(requestId)}`,
+  },
   tools: {
     sign: `${API_V1}/tools/sign`,
     decode: `${API_V1}/tools/decode`,

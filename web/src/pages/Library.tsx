@@ -19,6 +19,7 @@ import {
   PageHeader,
   PlayIcon,
   Select,
+  SendToWorkflowLabButton,
   Skeleton,
   TranscribeButton,
   type Column,
@@ -1915,17 +1916,29 @@ function Detail({
           platform's, so a post not saved yet cannot be transcribed - and a
           disabled button that says why beats one that fails on click. */}
       {row.kind === 'video' ? (
-        <TranscribeButton
-          downloadId={row.stored?.video ? row.stored.download_id : null}
-          unavailable={
-            !row.stored
-              ? t('library.detail.transcribeUnsaved')
-              : !row.stored.video
-                ? t('downloads.transcription.noVideo')
-                : null
-          }
-          existing={row.stored?.transcription ?? null}
-        />
+        <>
+          <TranscribeButton
+            downloadId={row.stored?.video ? row.stored.download_id : null}
+            unavailable={
+              !row.stored
+                ? t('library.detail.transcribeUnsaved')
+                : !row.stored.video
+                  ? t('downloads.transcription.noVideo')
+                  : null
+            }
+            existing={row.stored?.transcription ?? null}
+          />
+          <SendToWorkflowLabButton
+            downloadId={row.stored?.video ? row.stored.download_id : null}
+            unavailable={
+              !row.stored
+                ? t('library.detail.transcribeUnsaved')
+                : !row.stored.video
+                  ? t('downloads.transcription.noVideo')
+                  : null
+            }
+          />
+        </>
       ) : null}
 
       {/* The download behind the stored files - its digests, its state, its

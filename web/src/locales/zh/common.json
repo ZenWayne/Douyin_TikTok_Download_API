@@ -102,6 +102,14 @@
       "failed": "失败",
       "cancelled": "已取消"
     },
+    "workflowLabStage": {
+      "idle": "未开始",
+      "pending": "排队中",
+      "running": "运行中",
+      "done": "已完成",
+      "failed": "失败",
+      "cancelled": "已取消"
+    },
     "credential": {
       "ok": "完整",
       "missing": "缺失",

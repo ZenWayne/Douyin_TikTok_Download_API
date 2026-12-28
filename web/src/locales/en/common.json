@@ -102,6 +102,14 @@
       "failed": "Failed",
       "cancelled": "Cancelled"
     },
+    "workflowLabStage": {
+      "idle": "Idle",
+      "pending": "Pending",
+      "running": "Running",
+      "done": "Done",
+      "failed": "Failed",
+      "cancelled": "Cancelled"
+    },
     "credential": {
       "ok": "Complete",
       "missing": "Missing",

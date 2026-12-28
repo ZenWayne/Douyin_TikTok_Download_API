@@ -83,6 +83,23 @@ export const TRANSCRIPTION_STATUS: Record<TranscriptionState, StatusMeta> = {
   cancelled: { tone: 'neutral', icon: 'pause', labelKey: 'state.transcription.cancelled' },
 }
 
+export type WorkflowLabStageState =
+  | 'idle'
+  | 'pending'
+  | 'running'
+  | 'done'
+  | 'failed'
+  | 'cancelled'
+
+export const WORKFLOW_LAB_STAGE_STATUS: Record<WorkflowLabStageState, StatusMeta> = {
+  idle: { tone: 'muted', icon: 'minus', labelKey: 'state.workflowLabStage.idle' },
+  pending: { tone: 'neutral', icon: 'clock', labelKey: 'state.workflowLabStage.pending' },
+  running: { tone: 'accent', icon: 'spinner', labelKey: 'state.workflowLabStage.running' },
+  done: { tone: 'success', icon: 'check', labelKey: 'state.workflowLabStage.done' },
+  failed: { tone: 'danger', icon: 'cross', labelKey: 'state.workflowLabStage.failed' },
+  cancelled: { tone: 'neutral', icon: 'pause', labelKey: 'state.workflowLabStage.cancelled' },
+}
+
 export const CIRCUIT_STATUS: Record<CircuitState, StatusMeta> = {
   closed: { tone: 'success', icon: 'dot', labelKey: 'state.circuit.closed' },
   half_open: { tone: 'warning', icon: 'half', labelKey: 'state.circuit.half_open' },
@@ -178,6 +195,7 @@ export type StatusKind =
   | 'circuit'
   | 'download'
   | 'transcription'
+  | 'workflowLabStage'
   | 'health'
   | 'credential'
   | 'key'
@@ -190,6 +208,7 @@ const REGISTRY: Record<StatusKind, Record<string, StatusMeta>> = {
   circuit: CIRCUIT_STATUS,
   download: DOWNLOAD_STATUS,
   transcription: TRANSCRIPTION_STATUS,
+  workflowLabStage: WORKFLOW_LAB_STAGE_STATUS,
   health: HEALTH_STATUS,
   credential: CREDENTIAL_STATUS,
   key: KEY_STATUS,

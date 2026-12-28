@@ -23,6 +23,11 @@ export function transcriptHref(transcriptionId: string): string {
   return `/transcriptions?id=${encodeURIComponent(transcriptionId)}`
 }
 
+/** Opens one Workflow Lab item workbench. */
+export function workflowLabItemHref(itemId: string): string {
+  return `/workflow-lab/${encodeURIComponent(itemId)}`
+}
+
 /** Opens that post's drawer in the library. Both halves: neither is unique alone. */
 export function libraryPostHref(platform: string, contentId: string): string {
   const query = new URLSearchParams({ platform, content_id: contentId })

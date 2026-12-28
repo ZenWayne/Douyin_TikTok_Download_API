@@ -126,6 +126,8 @@ export {
   transcriberGuideHref,
   useTranscriberState,
 } from './TranscribeButton'
+export { SendToWorkflowLabButton } from './SendToWorkflowLabButton'
+export type { SendToWorkflowLabButtonProps } from './SendToWorkflowLabButton'
 export type {
   ExistingTranscription,
   TranscribeButtonProps,

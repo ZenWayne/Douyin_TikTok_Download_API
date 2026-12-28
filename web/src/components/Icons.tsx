@@ -495,3 +495,14 @@ export function CaptionsIcon(props: IconProps) {
     </Svg>
   )
 }
+
+/** Laboratory flask for the internal R&D Workflow Lab workbench. */
+export function FlaskIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M6 2.5h4" />
+      <path d="M6.75 2.5v3.6L3.3 12.1A1.2 1.2 0 0 0 4.35 13.8h7.3a1.2 1.2 0 0 0 1.05-1.7L9.25 6.1V2.5" />
+      <path d="M5.1 9.75h5.8" />
+    </Svg>
+  )
+}
