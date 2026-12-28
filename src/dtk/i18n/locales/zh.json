@@ -190,6 +190,7 @@
       "system": "健康检查、版本与诊断。",
       "tasks": "异步任务的提交、轮询与事件推送。",
       "tools": "基础能力：链接解析、签名计算与游客身份铸造。",
+      "workflow_lab": "内部研发自用 ACP 视频工作流实验室工作项与阶段一带时间戳逐字稿导出管线。",
       "workflow_lab_acp": "本机 ACP 多模态 Agent 引擎管理、会话事件流与权限审批控制。"
     },
     "op": {
@@ -728,6 +729,30 @@
       "workflow_lab_acp_permission_resolve": {
         "summary": "处理 ACP 权限请求",
         "description": "手动批准、拒绝或取消一条挂起的 session/request_permission 权限请求。"
+      },
+      "workflow_lab_items_create": {
+        "summary": "创建工作流实验室条目",
+        "description": "从已有已下载作品或新粘贴的抖音/TikTok 链接创建一条工作流实验室分析条目。"
+      },
+      "workflow_lab_items_list": {
+        "summary": "列出工作流实验室条目",
+        "description": "按创建时间倒序分页列出工作流实验室条目，支持按平台和阶段一状态筛选。"
+      },
+      "workflow_lab_items_get": {
+        "summary": "获取工作流实验室条目详情",
+        "description": "获取单条工作流实验室条目的完整信息，包括媒体探针、阶段一逐字稿与活跃 ACP 会话 ID。"
+      },
+      "workflow_lab_items_delete": {
+        "summary": "删除工作流实验室条目",
+        "description": "删除指定工作流实验室条目，取消进行中的阶段一任务并清理其隔离工作目录。"
+      },
+      "workflow_lab_items_transcribe": {
+        "summary": "启动阶段一 ACP 逐字稿导出",
+        "description": "异步启动基于本机多模态 ACP Agent 的阶段一带时间戳逐字稿导出管线。"
+      },
+      "workflow_lab_items_transcript_update": {
+        "summary": "人工修订阶段一逐字稿",
+        "description": "校验并保存人工微调后的阶段一结构化逐字稿，同时同步刷新工作区 transcript.json。"
       }
     },
     "param": {
@@ -810,7 +835,9 @@
       "ready": "只返回调度器此刻会分配出去的身份：正常的，以及作为兜底的降级身份。和 `serves` 一起用时，就是覆盖卡片里「可分配」数到的那些身份。",
       "agent_id": "ACP Agent 配置的唯一标识符。",
       "session_id": "活跃 ACP 会话的唯一标识符。",
-      "after_seq": "仅重放序号严格大于该值的缓存事件。"
+      "after_seq": "仅重放序号严格大于该值的缓存事件。",
+      "item_id": "工作流实验室条目的 UUID。",
+      "transcript_status": "按阶段一逐字稿状态筛选工作流实验室条目。"
     },
     "field": {
       "ApiKeyCreate": {
@@ -1034,6 +1061,34 @@
       "AcpPermissionResolveRequest": {
         "decision": "对权限请求的处理决策：allow（允许）、deny（拒绝）或 cancel（取消）。",
         "option_id": "可选，从权限请求选项中显式指定的 ACP optionId。"
+      },
+      "WorkflowLabItemCreateRequest": {
+        "download_id": "包含无水印视频的已有 MediaDownload 记录 UUID。",
+        "source_url": "用于复用或触发无水印下载的抖音/TikTok 作品链接。",
+        "platform": "按平台与 content_id 创建条目时的目标平台。",
+        "content_id": "未传 download_id 或 source_url 时指定的平台作品 ID。",
+        "title": "可选，覆写工作流实验室条目的作品标题。",
+        "author": "可选，覆写工作流实验室条目的作者名称。"
+      },
+      "WorkflowLabTranscribeRequest": {
+        "agent_id": "用于执行阶段一逐字稿导出的本机 ACP Agent 标识（内置或自定义）。",
+        "force": "即使已有历史逐字稿或上次任务停滞，也强制重新执行阶段一。"
+      },
+      "TranscriptResult": {
+        "has_speech": "存在口播或对话时为 true；纯音乐/无口播卡点视频为 false。",
+        "language": "识别出的主语言代码（如 zh、en、und）。",
+        "full_text": "按时间顺序拼接的完整口播文本。",
+        "hook_opening_line": "前 3 秒黄金钩子开场台词或画面核心句。",
+        "bgm_and_sfx_notes": "背景音乐风格、节拍卡点与音效摘要说明。",
+        "segments": "按起始时间升序排列的带时间戳逐字稿分段列表。"
+      },
+      "TranscriptSegment": {
+        "start_ms": "分段起始时间戳（毫秒）。",
+        "end_ms": "分段结束时间戳（毫秒，必须大于等于 start_ms）。",
+        "speaker": "该分段的说话人标签或角色。",
+        "text": "该分段听到的口播或对话文本。",
+        "on_screen_caption": "画面中可见的烧录字幕或花字文案。",
+        "audio_cue": "该分段的 BGM 鼓点、音效或语气提示。"
       }
     },
     "response": {
