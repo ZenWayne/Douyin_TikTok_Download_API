@@ -753,6 +753,14 @@
       "workflow_lab_items_transcript_update": {
         "summary": "人工修订阶段一逐字稿",
         "description": "校验并保存人工微调后的阶段一结构化逐字稿，同时同步刷新工作区 transcript.json。"
+      },
+      "workflow_lab_items_analyze_frames": {
+        "summary": "启动阶段二 Agentic 动态拆帧分析",
+        "description": "异步启动阶段二 Agentic 动态抽帧与逐镜制作流程拆解管线，自动注入工作区作用域拆帧 MCP 工具。"
+      },
+      "workflow_lab_items_frame_get": {
+        "summary": "读取工作流实验室关键帧图片",
+        "description": "受鉴权读取指定条目的概览接触表 overview_grid.jpg 或动态抽取的关键帧缩略图。"
       }
     },
     "param": {
@@ -837,6 +845,7 @@
       "session_id": "活跃 ACP 会话的唯一标识符。",
       "after_seq": "仅重放序号严格大于该值的缓存事件。",
       "item_id": "工作流实验室条目的 UUID。",
+      "filename": "概览接触表 overview_grid.jpg 或已抽取关键帧的文件名。",
       "transcript_status": "按阶段一逐字稿状态筛选工作流实验室条目。"
     },
     "field": {
@@ -1073,6 +1082,10 @@
       "WorkflowLabTranscribeRequest": {
         "agent_id": "用于执行阶段一逐字稿导出的本机 ACP Agent 标识（内置或自定义）。",
         "force": "即使已有历史逐字稿或上次任务停滞，也强制重新执行阶段一。"
+      },
+      "WorkflowLabAnalyzeFramesRequest": {
+        "agent_id": "用于执行阶段二动态拆帧分析的本机 ACP Agent 标识（内置或自定义）。",
+        "force": "即使已有历史拆解结果或上次任务停滞，也强制重新执行阶段二。"
       },
       "TranscriptResult": {
         "has_speech": "存在口播或对话时为 true；纯音乐/无口播卡点视频为 false。",

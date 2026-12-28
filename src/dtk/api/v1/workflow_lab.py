@@ -7,11 +7,13 @@ The entire ``/api/v1/workflow-lab`` prefix is permanently excluded from
 
 from __future__ import annotations
 
+import mimetypes
 import uuid
 from datetime import UTC, datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Path, Query, Request
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -29,9 +31,12 @@ from dtk.db.models import (
     WorkflowLabItem,
 )
 from dtk.services import download_requests
+from dtk.workflow_lab.breakdown import BreakdownPipelineService
+from dtk.workflow_lab.frames import resolve_frame_file
 from dtk.workflow_lab.media import (
     cleanup_workspace,
     find_download_video_relative_path,
+    resolve_workspace_dir,
     workspace_relative_dir,
 )
 from dtk.workflow_lab.transcript import TranscriptPipelineService, TranscriptResult
@@ -39,6 +44,9 @@ from dtk.workflow_lab.transcript import TranscriptPipelineService, TranscriptRes
 router = APIRouter(prefix="/api/v1/workflow-lab", tags=["workflow_lab"])
 
 ITEM_ID_PATH = Path(description="UUID of the Workflow Lab item.")
+FRAME_FILENAME_PATH = Path(
+    description="Filename of overview_grid.jpg or an extracted keyframe image.",
+)
 
 
 class WorkflowLabItemCreateRequest(BaseModel):
@@ -82,12 +90,34 @@ class WorkflowLabTranscribeRequest(BaseModel):
     )
 
 
+class WorkflowLabAnalyzeFramesRequest(BaseModel):
+    """Payload to start Stage 2 Agentic dynamic frame breakdown analysis."""
+
+    agent_id: str = Field(
+        description="Identifier of the local ACP agent (built-in or custom) to run Stage 2.",
+    )
+    force: bool = Field(
+        default=False,
+        description="Re-run Stage 2 even if a previous breakdown already exists or stalled.",
+    )
+
+
 def _service(request: Request) -> TranscriptPipelineService:
     service: TranscriptPipelineService = request.app.state.workflow_lab_transcripts
     return service
 
 
+def _breakdown_service(request: Request) -> BreakdownPipelineService:
+    service: BreakdownPipelineService = request.app.state.workflow_lab_breakdown
+    return service
+
+
 def _serialize_item(item: WorkflowLabItem) -> dict[str, Any]:
+    breakdown_error: str | None = None
+    if isinstance(item.breakdown_json, dict):
+        raw_err = item.breakdown_json.get("error")
+        if isinstance(raw_err, str) and raw_err:
+            breakdown_error = raw_err
     return {
         "id": str(item.id),
         "download_id": str(item.download_id) if item.download_id else None,
@@ -107,6 +137,7 @@ def _serialize_item(item: WorkflowLabItem) -> dict[str, Any]:
         "breakdown_status": item.breakdown_status,
         "skill_status": item.skill_status,
         "transcript_error": item.transcript_error,
+        "breakdown_error": breakdown_error,
         "transcript": item.transcript_json,
         "breakdown": item.breakdown_json,
         "capability_gap": item.capability_gap_json,
@@ -384,6 +415,8 @@ async def delete_workflow_lab_item(
     item = await _get_item_or_404(db, item_id)
 
     service = _service(request)
+    breakdown_service = _breakdown_service(request)
+    await breakdown_service.cancel_item(item.id, session_id=item.active_acp_session_id)
     await service.cancel_item(item.id, session_id=item.active_acp_session_id)
     cleanup_workspace(service.data_dir, item.workspace_dir)
 
@@ -413,6 +446,14 @@ async def start_workflow_lab_transcription(
     _ = principal
     db: AsyncSession = request.state.db
     item = await _get_item_or_404(db, item_id)
+    if _breakdown_service(request).is_running(item.id) or item.breakdown_status in (
+        "pending",
+        "running",
+    ):
+        raise InvalidParam(
+            "cannot run Stage 1 transcription while Stage 2 frame breakdown is in progress",
+            details={"item_id": str(item.id), "breakdown_status": item.breakdown_status},
+        )
     updated = await _service(request).start_transcription(
         db,
         item,
@@ -441,8 +482,78 @@ async def update_workflow_lab_transcript(
     _ = principal
     db: AsyncSession = request.state.db
     item = await _get_item_or_404(db, item_id)
+    if _breakdown_service(request).is_running(item.id) or item.breakdown_status in (
+        "pending",
+        "running",
+    ):
+        raise InvalidParam(
+            "cannot edit transcript while Stage 2 frame breakdown is in progress",
+            details={"item_id": str(item.id), "breakdown_status": item.breakdown_status},
+        )
     updated = await _service(request).save_manual_transcript(db, item, body)
     return ok(request, _serialize_item(updated))
+
+
+@router.post(
+    "/items/{item_id}/analyze-frames",
+    summary="Start Stage 2 Agentic frame breakdown",
+    status_code=202,
+    openapi_extra={I18N_KEY: "workflow_lab_items_analyze_frames", **ACCEPTED_RESPONSES},
+)
+async def start_workflow_lab_frame_analysis(
+    request: Request,
+    body: WorkflowLabAnalyzeFramesRequest,
+    item_id: uuid.UUID = ITEM_ID_PATH,
+    principal: Principal = Depends(manage_pool),
+) -> Any:
+    """Start Stage 2 Agentic dynamic frame breakdown asynchronously.
+
+    Requires a completed Stage 1 transcript. Generates an overview contact sheet,
+    injects a scoped loopback HTTP MCP frame-extraction server into the ACP
+    session, and lets the agent dynamically zoom into hooks, transitions, and
+    climax moments before submitting a shot-by-shot production breakdown.
+    """
+    _ = principal
+    db: AsyncSession = request.state.db
+    item = await _get_item_or_404(db, item_id)
+    stage1_running = _service(request).is_running(item.id)
+    updated = await _breakdown_service(request).start_breakdown(
+        db,
+        item,
+        agent_id=body.agent_id,
+        force=body.force,
+        stage1_running=stage1_running,
+    )
+    return ok(request, _serialize_item(updated), status_code=202)
+
+
+@router.get(
+    "/items/{item_id}/frames/{filename}",
+    summary="Fetch a Workflow Lab frame image",
+    openapi_extra={I18N_KEY: "workflow_lab_items_frame_get"},
+)
+async def get_workflow_lab_frame(
+    request: Request,
+    item_id: uuid.UUID = ITEM_ID_PATH,
+    filename: str = FRAME_FILENAME_PATH,
+    principal: Principal = Depends(manage_pool),
+) -> FileResponse:
+    """Fetch ``overview_grid.jpg`` or an extracted keyframe image from the item workspace.
+
+    Strictly validates ``filename`` against workspace containment rules so
+    callers cannot traverse outside the item's frame directory.
+    """
+    _ = principal
+    db: AsyncSession = request.state.db
+    item = await _get_item_or_404(db, item_id)
+    workspace_dir = resolve_workspace_dir(_service(request).data_dir, item.workspace_dir)
+    frame_path = resolve_frame_file(workspace_dir, filename)
+    media_type = mimetypes.guess_type(frame_path.name)[0] or "image/jpeg"
+    return FileResponse(
+        path=frame_path,
+        media_type=media_type,
+        headers={"Cache-Control": "private, max-age=3600"},
+    )
 
 
 __all__ = ["router"]

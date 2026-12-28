@@ -753,6 +753,14 @@
       "workflow_lab_items_transcript_update": {
         "summary": "Update Stage 1 transcript manually",
         "description": "Validate and save manual edits to an item's Stage 1 timestamped transcript."
+      },
+      "workflow_lab_items_analyze_frames": {
+        "summary": "Start Stage 2 Agentic frame breakdown",
+        "description": "Start Stage 2 Agentic dynamic frame extraction and shot-by-shot production breakdown asynchronously."
+      },
+      "workflow_lab_items_frame_get": {
+        "summary": "Fetch a Workflow Lab frame image",
+        "description": "Fetch overview_grid.jpg or an extracted keyframe image from the item's isolated workspace."
       }
     },
     "param": {
@@ -837,6 +845,7 @@
       "session_id": "Identifier of the active ACP session.",
       "after_seq": "Replay buffered events strictly after this sequence number.",
       "item_id": "UUID of the Workflow Lab item.",
+      "filename": "Filename of overview_grid.jpg or an extracted keyframe image.",
       "transcript_status": "Filter Workflow Lab items by Stage 1 transcript status."
     },
     "field": {
@@ -1073,6 +1082,10 @@
       "WorkflowLabTranscribeRequest": {
         "agent_id": "Identifier of the local ACP agent (built-in or custom) to run Stage 1.",
         "force": "Re-run Stage 1 even if a previous transcript already exists or stalled."
+      },
+      "WorkflowLabAnalyzeFramesRequest": {
+        "agent_id": "Identifier of the local ACP agent (built-in or custom) to run Stage 2.",
+        "force": "Re-run Stage 2 even if a previous breakdown already exists or stalled."
       },
       "TranscriptResult": {
         "has_speech": "True when spoken dialogue or voiceover is present; false for music-only videos.",
