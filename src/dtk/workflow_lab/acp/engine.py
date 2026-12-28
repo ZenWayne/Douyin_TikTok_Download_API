@@ -39,6 +39,7 @@ from dtk.workflow_lab.acp.protocol import (
     PermissionDecision,
     PermissionPolicy,
     PromptInput,
+    build_error_response,
     build_notification,
     build_permission_outcome,
     build_request,
@@ -119,6 +120,24 @@ class PendingPermission:
     future: asyncio.Future[dict[str, Any]]
 
 
+_WORKSPACE_AUTO_APPROVE_DENIED_KINDS: Final[frozenset[str]] = frozenset({"execute", "fetch"})
+_COMMAND_INPUT_KEYS: Final[tuple[str, ...]] = ("command", "cmd", "shell", "script")
+_PATH_INPUT_KEYS: Final[tuple[str, ...]] = (
+    "path",
+    "file_path",
+    "filepath",
+    "target_path",
+    "source",
+    "src",
+    "destination",
+    "dst",
+    "old_path",
+    "new_path",
+    "from_path",
+    "to_path",
+)
+
+
 def _extract_candidate_paths(tool_call: Mapping[str, Any]) -> list[str]:
     paths: list[str] = []
     locations = tool_call.get("locations")
@@ -128,14 +147,21 @@ def _extract_candidate_paths(tool_call: Mapping[str, Any]) -> list[str]:
                 paths.append(loc["path"])
     raw_input = tool_call.get("rawInput")
     if isinstance(raw_input, Mapping):
-        for key in ("path", "file_path", "filepath", "target_path", "cwd"):
+        for key in _PATH_INPUT_KEYS:
             value = raw_input.get(key)
-            if isinstance(value, str) and value.strip():
+            if isinstance(value, str):
                 paths.append(value)
+        extra_paths = raw_input.get("paths")
+        if isinstance(extra_paths, list):
+            for entry in extra_paths:
+                if isinstance(entry, str):
+                    paths.append(entry)
     return paths
 
 
 def _path_is_within(candidate: str, workspace: Path) -> bool:
+    if not candidate or not candidate.strip():
+        return False
     try:
         base = workspace.resolve()
         target = Path(candidate)
@@ -143,7 +169,7 @@ def _path_is_within(candidate: str, workspace: Path) -> bool:
             target = base / target
         resolved = target.resolve()
         return resolved == base or base in resolved.parents
-    except OSError:
+    except (OSError, ValueError):
         return False
 
 
@@ -158,14 +184,23 @@ def should_auto_approve_permission(
     if not isinstance(tool_call, Mapping):
         return False
 
+    raw_name = tool_call.get("name")
     title = str(tool_call.get("title") or "")
-    tool_name = str(tool_call.get("name") or title)
+    tool_name = str(raw_name) if isinstance(raw_name, str) and raw_name.strip() else title
     if policy.auto_approve_mcp_prefixes:
         for prefix in policy.auto_approve_mcp_prefixes:
-            if prefix and (tool_name.startswith(prefix) or title.startswith(prefix)):
+            if prefix and tool_name.startswith(prefix):
                 return True
 
     if policy.auto_approve_workspace:
+        kind = str(tool_call.get("kind") or "").strip().lower()
+        if kind in _WORKSPACE_AUTO_APPROVE_DENIED_KINDS:
+            return False
+        raw_input = tool_call.get("rawInput")
+        if isinstance(raw_input, Mapping) and any(
+            raw_input.get(k) not in (None, "") for k in _COMMAND_INPUT_KEYS
+        ):
+            return False
         candidate_paths = _extract_candidate_paths(tool_call)
         if candidate_paths and all(_path_is_within(p, cwd) for p in candidate_paths):
             return True
@@ -180,6 +215,7 @@ class ManagedAcpSession:
         self,
         *,
         session_id: str,
+        remote_session_id: str | None = None,
         agent_id: str,
         cwd: Path,
         client: AcpProcessClient,
@@ -188,6 +224,7 @@ class ManagedAcpSession:
         event_ring_size: int = EVENT_RING_MAX_ITEMS,
     ) -> None:
         self.session_id = session_id
+        self.remote_session_id = remote_session_id or session_id
         self.agent_id = agent_id
         self.cwd = cwd.resolve()
         self.client = client
@@ -203,6 +240,7 @@ class ManagedAcpSession:
         self._subscribers: set[asyncio.Queue[AcpSessionEvent | None]] = set()
         self.pending_permissions: dict[str, PendingPermission] = {}
         self._turn_text_sink: list[str] | None = None
+        self._turn_lock = asyncio.Lock()
 
     def touch(self) -> None:
         self.last_activity_at = monotonic()
@@ -303,7 +341,7 @@ class AcpProcessClient:
         return self._proc is not None and self._proc.returncode is None
 
     def register_session(self, session: ManagedAcpSession) -> None:
-        self._sessions[session.session_id] = session
+        self._sessions[session.remote_session_id] = session
 
     async def start(self) -> None:
         """Spawn the ACP agent subprocess with an isolated process group."""
@@ -516,11 +554,12 @@ class AcpProcessClient:
                 if not pending.future.done():
                     pending.future.set_result(build_permission_outcome("cancel"))
             session.pending_permissions.clear()
-            if not session.closed:
+            if not self._closed and not session.closed:
                 session.publish(
                     "process_exited",
                     {"returncode": returncode, "stderr_tail": stderr_tail[-2048:]},
                 )
+                session.close_subscribers()
 
     async def _dispatch_message(self, message: dict[str, Any]) -> None:
         has_id = "id" in message and message["id"] is not None
@@ -565,7 +604,22 @@ class AcpProcessClient:
                 task.add_done_callback(self._bg_tasks.discard)
             return
 
+        if has_id and isinstance(method, str):
+            log.debug("acp.unsupported_client_request", agent_id=self.agent.id, method=method)
+            task = asyncio.create_task(
+                self._send_method_not_found(message["id"], method),
+            )
+            self._bg_tasks.add(task)
+            task.add_done_callback(self._bg_tasks.discard)
+            return
+
         log.debug("acp.unhandled_message", agent_id=self.agent.id, method=method, has_id=has_id)
+
+    async def _send_method_not_found(self, rpc_id: int | str, method: str) -> None:
+        with contextlib.suppress(Exception):
+            await self._send_raw(
+                build_error_response(rpc_id, -32601, f"Method not found: {method}")
+            )
 
     def _handle_session_update(self, params: Mapping[str, Any]) -> None:
         session_id = params.get("sessionId")
@@ -626,7 +680,7 @@ class AcpProcessClient:
         pending = PendingPermission(
             request_id=request_id,
             rpc_id=rpc_id,
-            session_id=session_id,
+            session_id=session.session_id,
             params=params,
             options=options,
             future=future,
@@ -691,6 +745,13 @@ class AcpProcessClient:
                     self._signal_process_group(proc, signal.SIGKILL)
                     with contextlib.suppress(Exception):
                         await proc.wait()
+            else:
+                self._signal_process_group(proc, signal.SIGTERM)
+            if self._process_group_alive(proc.pid):
+                await asyncio.sleep(0.05)
+                if self._process_group_alive(proc.pid):
+                    self._signal_process_group(proc, signal.SIGKILL)
+                    await asyncio.sleep(0.02)
             transport = getattr(proc, "_transport", None)
             if transport is not None:
                 with contextlib.suppress(Exception):
@@ -705,6 +766,16 @@ class AcpProcessClient:
 
         for session in list(self._sessions.values()):
             session.close_subscribers()
+
+    @staticmethod
+    def _process_group_alive(pgid: int) -> bool:
+        try:
+            os.killpg(pgid, 0)
+            return True
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
 
     @staticmethod
     def _signal_process_group(proc: asyncio.subprocess.Process, sig: signal.Signals) -> None:
@@ -796,7 +867,7 @@ class AcpSessionManager:
         client = AcpProcessClient(agent, cwd=cwd, path_env=path_env)
         try:
             init_result = await client.initialize(timeout=initialize_timeout)
-            session_id = await client.new_session(
+            remote_session_id = await client.new_session(
                 cwd=cwd,
                 mcp_servers=mcp_servers,
                 timeout=initialize_timeout,
@@ -808,16 +879,20 @@ class AcpSessionManager:
         policy = permission_policy or PermissionPolicy(
             timeout_seconds=self.permission_timeout_seconds
         )
-        session = ManagedAcpSession(
-            session_id=session_id,
-            agent_id=agent.id,
-            cwd=cwd,
-            client=client,
-            capabilities=init_result.capabilities,
-            permission_policy=policy,
-        )
-        client.register_session(session)
         async with self._lock:
+            session_id = remote_session_id
+            while session_id in self._sessions:
+                session_id = f"{remote_session_id}-{uuid.uuid4().hex[:8]}"
+            session = ManagedAcpSession(
+                session_id=session_id,
+                remote_session_id=remote_session_id,
+                agent_id=agent.id,
+                cwd=cwd,
+                client=client,
+                capabilities=init_result.capabilities,
+                permission_policy=policy,
+            )
+            client.register_session(session)
             self._sessions[session_id] = session
         return session
 
@@ -841,40 +916,41 @@ class AcpSessionManager:
             capabilities=session.capabilities.prompt,
             cwd=session.cwd,
         )
-        text_chunks: list[str] = []
-        session.active_turns += 1
-        session._turn_text_sink = text_chunks
-        session.touch()
-        try:
-            raw = await session.client.request(
-                "session/prompt",
-                {
-                    "sessionId": session_id,
-                    "prompt": prepared.blocks,
-                },
-                timeout=timeout,
-            )
-            stop_reason = str(raw.get("stopReason") or "end_turn")
-            session.publish(
-                "turn_completed",
-                {
-                    "stop_reason": stop_reason,
-                    "delivery_mode": prepared.delivery_mode,
-                    "fallback_reasons": list(prepared.fallback_reasons),
-                },
-            )
-            return PromptResult(
-                session_id=session_id,
-                stop_reason=stop_reason,
-                raw_result=raw,
-                delivery_mode=prepared.delivery_mode,
-                fallback_reasons=prepared.fallback_reasons,
-                text_chunks=text_chunks,
-            )
-        finally:
-            session._turn_text_sink = None
-            session.active_turns = max(0, session.active_turns - 1)
+        async with session._turn_lock:
+            text_chunks: list[str] = []
+            session.active_turns += 1
+            session._turn_text_sink = text_chunks
             session.touch()
+            try:
+                raw = await session.client.request(
+                    "session/prompt",
+                    {
+                        "sessionId": session.remote_session_id,
+                        "prompt": prepared.blocks,
+                    },
+                    timeout=timeout,
+                )
+                stop_reason = str(raw.get("stopReason") or "end_turn")
+                session.publish(
+                    "turn_completed",
+                    {
+                        "stop_reason": stop_reason,
+                        "delivery_mode": prepared.delivery_mode,
+                        "fallback_reasons": list(prepared.fallback_reasons),
+                    },
+                )
+                return PromptResult(
+                    session_id=session_id,
+                    stop_reason=stop_reason,
+                    raw_result=raw,
+                    delivery_mode=prepared.delivery_mode,
+                    fallback_reasons=prepared.fallback_reasons,
+                    text_chunks=text_chunks,
+                )
+            finally:
+                session._turn_text_sink = None
+                session.active_turns = max(0, session.active_turns - 1)
+                session.touch()
 
     async def cancel_session(self, session_id: str) -> None:
         """Send ``session/cancel`` and cancel any awaiting permission requests."""
@@ -884,7 +960,7 @@ class AcpSessionManager:
             if not pending.future.done():
                 pending.future.set_result(build_permission_outcome("cancel"))
         session.pending_permissions.clear()
-        await session.client.notify("session/cancel", {"sessionId": session_id})
+        await session.client.notify("session/cancel", {"sessionId": session.remote_session_id})
         session.publish("session_cancelled", {"session_id": session_id})
 
     async def resolve_permission(
@@ -908,6 +984,17 @@ class AcpSessionManager:
                 "decision must be allow, deny, or cancel",
                 details={"field": "decision"},
             )
+        if option_id is not None and pending.options:
+            valid_option_ids = {
+                str(opt["optionId"])
+                for opt in pending.options
+                if isinstance(opt.get("optionId"), str)
+            }
+            if option_id not in valid_option_ids:
+                raise InvalidParam(
+                    "option_id is not present in pending permission options",
+                    details={"field": "option_id", "option_id": option_id},
+                )
         outcome = build_permission_outcome(
             decision,
             options=pending.options,

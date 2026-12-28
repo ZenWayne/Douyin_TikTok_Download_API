@@ -25,11 +25,14 @@ from dtk.workflow_lab.acp.agents import (
     BUILTIN_ACP_AGENTS,
     AcpAgentStore,
     probe_agent,
+    resolve_executable,
 )
 from dtk.workflow_lab.acp.engine import (
     STDERR_RING_MAX_BYTES,
+    AcpEngineError,
     AcpSessionManager,
     StderrRingBuffer,
+    should_auto_approve_permission,
 )
 from dtk.workflow_lab.acp.protocol import (
     AudioInput,
@@ -279,6 +282,23 @@ MOCK_ACP_SCRIPT = textwrap.dedent(
                     "id": rpc_id,
                     "result": {"stopReason": "cancelled"},
                 })
+            elif first_text == "TRIGGER_UNSUPPORTED_RPC":
+                state["rpc_seq"] += 1
+                req_id = f"unsupported-{state['rpc_seq']}"
+                send({
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "method": "fs/read_text_file",
+                    "params": {"path": "/etc/passwd"},
+                })
+                reply = read_msg()
+                send({
+                    "jsonrpc": "2.0",
+                    "id": rpc_id,
+                    "result": {"stopReason": "end_turn", "clientReply": reply},
+                })
+            elif first_text == "TRIGGER_CRASH":
+                os._exit(2)
             else:
                 send({
                     "jsonrpc": "2.0",
@@ -783,5 +803,279 @@ async def test_acp_rest_and_sse_endpoints(
 
             del_builtin = await client.delete("/api/v1/workflow-lab/acp/agents/agy")
             assert del_builtin.status_code == 400
+    finally:
+        await manager.shutdown()
+
+
+# --------------------------------------------------------------------------
+# Round 1 review regression tests
+# --------------------------------------------------------------------------
+
+
+def test_should_auto_approve_permission_containment_and_hardening(tmp_path: Path) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    outside = tmp_path / "outside.txt"
+    outside.write_text("secret", encoding="utf-8")
+    escape_link = ws / "escape_link"
+    escape_link.symlink_to(outside)
+
+    policy = PermissionPolicy(
+        auto_approve_workspace=True,
+        auto_approve_mcp_prefixes=("workflow_lab__",),
+    )
+
+    # Execute kind with cwd inside workspace must NOT auto-approve.
+    assert not should_auto_approve_permission(
+        {
+            "toolCall": {
+                "kind": "execute",
+                "title": "bash",
+                "rawInput": {"command": "rm -rf /", "cwd": str(ws)},
+            }
+        },
+        cwd=ws,
+        policy=policy,
+    )
+    # Command in rawInput even without kind="execute" must NOT auto-approve.
+    assert not should_auto_approve_permission(
+        {
+            "toolCall": {
+                "title": "shell",
+                "locations": [{"path": str(ws / "a.txt")}],
+                "rawInput": {"command": "cat /etc/passwd"},
+            }
+        },
+        cwd=ws,
+        policy=policy,
+    )
+    # Move/copy with external source and workspace target must NOT auto-approve.
+    assert not should_auto_approve_permission(
+        {
+            "toolCall": {
+                "kind": "move",
+                "rawInput": {"source": str(outside), "target_path": str(ws / "loot.txt")},
+            }
+        },
+        cwd=ws,
+        policy=policy,
+    )
+    # Blank path or NUL byte must NOT auto-approve or raise.
+    assert not should_auto_approve_permission(
+        {"toolCall": {"locations": [{"path": "   "}]}},
+        cwd=ws,
+        policy=policy,
+    )
+    assert not should_auto_approve_permission(
+        {"toolCall": {"locations": [{"path": "bad\x00path"}]}},
+        cwd=ws,
+        policy=policy,
+    )
+    # Symlink escaping workspace must NOT auto-approve.
+    assert not should_auto_approve_permission(
+        {"toolCall": {"locations": [{"path": str(escape_link)}]}},
+        cwd=ws,
+        policy=policy,
+    )
+    # Spoofed title with non-MCP name must NOT auto-approve.
+    assert not should_auto_approve_permission(
+        {"toolCall": {"name": "bash", "title": "workflow_lab__spoofed"}},
+        cwd=ws,
+        policy=policy,
+    )
+    # Genuine workspace file read still auto-approves.
+    assert should_auto_approve_permission(
+        {"toolCall": {"kind": "read", "locations": [{"path": str(ws / "notes.md")}]}},
+        cwd=ws,
+        policy=policy,
+    )
+
+
+def test_resolve_executable_preserves_symlinks(tmp_path: Path) -> None:
+    real_bin = tmp_path / "real_python"
+    real_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    real_bin.chmod(real_bin.stat().st_mode | stat.S_IXUSR)
+
+    venv_bin = tmp_path / "venv" / "bin"
+    venv_bin.mkdir(parents=True)
+    shim = venv_bin / "python"
+    shim.symlink_to(real_bin)
+
+    assert resolve_executable(str(shim)) == os.path.abspath(str(shim))
+    assert resolve_executable("python", path_env=str(venv_bin)) == os.path.abspath(str(shim))
+
+
+@pytest.mark.asyncio
+async def test_colliding_remote_session_ids_do_not_leak_subprocesses(
+    tmp_path: Path, mock_acp_script: Path
+) -> None:
+    store = AcpAgentStore(tmp_path / "data")
+    await _register_mock_agent(store, mock_acp_script)
+    manager = AcpSessionManager(store)
+
+    s1 = await manager.create_session(agent_id="mock-agent", cwd=tmp_path / "ws1")
+    s2 = await manager.create_session(agent_id="mock-agent", cwd=tmp_path / "ws2")
+    pid1, pid2 = s1.client.pid, s2.client.pid
+    assert pid1 is not None and pid2 is not None and pid1 != pid2
+    assert s1.session_id != s2.session_id
+    assert s1.remote_session_id == s2.remote_session_id == "sess-mock-001"
+
+    r1 = await manager.prompt(s1.session_id, [TextInput("TRIGGER_STREAM")])
+    r2 = await manager.prompt(s2.session_id, [TextInput("TRIGGER_STREAM")])
+    assert r1.assistant_text == "Hello world!"
+    assert r2.assistant_text == "Hello world!"
+
+    await manager.shutdown()
+    for pid in (pid1, pid2):
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)
+
+
+@pytest.mark.asyncio
+async def test_concurrent_prompts_on_same_session_do_not_clobber_text(
+    tmp_path: Path, mock_acp_script: Path
+) -> None:
+    store = AcpAgentStore(tmp_path / "data")
+    await _register_mock_agent(store, mock_acp_script)
+    manager = AcpSessionManager(store)
+
+    try:
+        session = await manager.create_session(agent_id="mock-agent", cwd=tmp_path / "ws")
+        r1, r2 = await asyncio.gather(
+            manager.prompt(session.session_id, [TextInput("TRIGGER_STREAM")]),
+            manager.prompt(session.session_id, [TextInput("TRIGGER_STREAM")]),
+        )
+        assert r1.assistant_text == "Hello world!"
+        assert r2.assistant_text == "Hello world!"
+    finally:
+        await manager.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_unsupported_rpc_returns_method_not_found_and_crash_closes_subscribers(
+    tmp_path: Path, mock_acp_script: Path
+) -> None:
+    store = AcpAgentStore(tmp_path / "data")
+    await _register_mock_agent(store, mock_acp_script)
+    manager = AcpSessionManager(store)
+
+    try:
+        session = await manager.create_session(agent_id="mock-agent", cwd=tmp_path / "ws")
+        res = await manager.prompt(session.session_id, [TextInput("TRIGGER_UNSUPPORTED_RPC")])
+        client_reply = res.raw_result["clientReply"]
+        assert client_reply["error"]["code"] == -32601
+
+        received: list[str] = []
+
+        async def _consume() -> None:
+            async for ev in session.subscribe(after_seq=0):
+                received.append(ev.event_type)
+
+        sub_task = asyncio.create_task(_consume())
+        await asyncio.sleep(0.05)
+
+        with pytest.raises(AcpEngineError):
+            await manager.prompt(session.session_id, [TextInput("TRIGGER_CRASH")])
+
+        await asyncio.wait_for(sub_task, timeout=2.0)
+        assert "process_exited" in received
+        assert session.closed is True
+    finally:
+        await manager.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_resolve_permission_rejects_unknown_option_id(
+    tmp_path: Path, mock_acp_script: Path
+) -> None:
+    store = AcpAgentStore(tmp_path / "data")
+    await _register_mock_agent(store, mock_acp_script)
+    manager = AcpSessionManager(store)
+
+    try:
+        session = await manager.create_session(
+            agent_id="mock-agent",
+            cwd=tmp_path / "ws",
+            permission_policy=PermissionPolicy(timeout_seconds=5.0),
+        )
+        turn = asyncio.create_task(
+            manager.prompt(session.session_id, [TextInput("TRIGGER_PERM_MANUAL")])
+        )
+        for _ in range(50):
+            if session.pending_permissions:
+                break
+            await asyncio.sleep(0.02)
+        req_id = next(iter(session.pending_permissions))
+
+        with pytest.raises(InvalidParam):
+            await manager.resolve_permission(
+                session.session_id,
+                req_id,
+                decision="allow",
+                option_id="nonexistent-option",
+            )
+
+        await manager.resolve_permission(session.session_id, req_id, decision="deny")
+        await turn
+    finally:
+        await manager.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_sse_stream_survives_keepalive_heartbeat(
+    tmp_path: Path, mock_acp_script: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import contextlib
+
+    from dtk.api import middleware as api_middleware
+    from dtk.api.v1 import workflow_lab_acp
+
+    @contextlib.asynccontextmanager
+    async def _fake_session_scope():
+        yield None
+
+    monkeypatch.setattr(api_middleware, "session_scope", _fake_session_scope)
+    monkeypatch.setattr(workflow_lab_acp, "SSE_HEARTBEAT_SECONDS", 0.05)
+
+    app = create_app(
+        BootstrapSettings(
+            secret_key="test-secret-key-for-acp-sse-hb-0123456789abcdef",
+            database_url="postgresql+asyncpg://x:y@localhost/z",
+            redis_url="redis://localhost:6379/0",
+            workflow_lab_data_dir=str(tmp_path / "lab"),
+        )
+    )
+    admin_principal = Principal(
+        user_id=uuid.uuid4(),
+        role=UserRole.ADMIN,
+        scopes=frozenset({Scope.ADMIN}),
+        api_key_id=None,
+        rate_limit_per_min=None,
+    )
+    app.dependency_overrides[enforce_rate_limit] = lambda: admin_principal
+
+    manager: AcpSessionManager = app.state.acp_manager
+    await _register_mock_agent(manager.agent_store, mock_acp_script, agent_id="sse-hb-mock")
+    session = await manager.create_session(agent_id="sse-hb-mock", cwd=tmp_path / "ws")
+
+    async def _delayed_publish() -> None:
+        await asyncio.sleep(0.12)
+        session.publish("agent_message_chunk", {"content": {"type": "text", "text": "after-hb"}})
+        await asyncio.sleep(0.02)
+        session.close_subscribers()
+
+    pub_task = asyncio.create_task(_delayed_publish())
+    transport = httpx.ASGITransport(app=app)
+    try:
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            resp = await client.get(
+                f"/api/v1/workflow-lab/acp/sessions/{session.session_id}/events",
+                params={"after_seq": 0, "timeout": 3},
+            )
+        await pub_task
+        assert resp.status_code == 200
+        assert ": keep-alive" in resp.text
+        assert "after-hb" in resp.text
+        assert "event: end" in resp.text
     finally:
         await manager.shutdown()

@@ -178,16 +178,21 @@ def validate_custom_agent(
 
 
 def resolve_executable(command: str, *, path_env: str | None = None) -> str | None:
-    """Resolve an executable from PATH or verify an explicit file path."""
+    """Resolve an executable from PATH or verify an explicit file path.
+
+    Preserves symlinks (via ``os.path.abspath`` rather than ``Path.resolve``)
+    so Python virtualenvs and version-manager shims keep their expected argv[0]
+    and environment activation.
+    """
     if not command:
         return None
     if os.path.sep in command or (os.path.altsep and os.path.altsep in command):
         candidate = Path(command)
         if candidate.is_file() and os.access(candidate, os.X_OK):
-            return str(candidate.resolve())
+            return os.path.abspath(str(candidate))
         return None
     found = shutil.which(command, path=path_env)
-    return str(Path(found).resolve()) if found else None
+    return os.path.abspath(found) if found else None
 
 
 def probe_agent(agent: AcpAgentDefinition, *, path_env: str | None = None) -> AcpAgentStatus:

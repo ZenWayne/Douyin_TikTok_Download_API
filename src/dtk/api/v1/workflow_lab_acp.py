@@ -8,6 +8,7 @@ from ``api.public_endpoints``.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from collections.abc import AsyncIterator
 from time import monotonic
@@ -174,6 +175,11 @@ async def stream_acp_session_events(
         deadline = monotonic() + timeout
         subscription = session.subscribe(after_seq=resume_seq)
         iterator = subscription.__aiter__()
+
+        async def _next_event() -> Any:
+            return await iterator.__anext__()
+
+        pending_next: asyncio.Task[Any] | None = None
         try:
             while True:
                 if await request.is_disconnected():
@@ -183,11 +189,16 @@ async def stream_acp_session_events(
                     yield _sse_frame("timeout", {"session_id": session_id})
                     break
                 wait_for = min(float(SSE_HEARTBEAT_SECONDS), remaining)
-                try:
-                    event = await asyncio.wait_for(iterator.__anext__(), timeout=wait_for)
-                except TimeoutError:
+                if pending_next is None:
+                    pending_next = asyncio.create_task(_next_event())
+                done, _ = await asyncio.wait({pending_next}, timeout=wait_for)
+                if not done:
                     yield b": keep-alive\n\n"
                     continue
+                task = pending_next
+                pending_next = None
+                try:
+                    event = task.result()
                 except StopAsyncIteration:
                     yield _sse_frame("end", {"session_id": session_id})
                     break
@@ -195,6 +206,10 @@ async def stream_acp_session_events(
         except asyncio.CancelledError:
             raise
         finally:
+            if pending_next is not None and not pending_next.done():
+                pending_next.cancel()
+                with contextlib.suppress(asyncio.CancelledError, StopAsyncIteration):
+                    await pending_next
             await subscription.aclose()
             log.debug("acp.sse_closed", session_id=session_id)
 
@@ -257,9 +272,10 @@ async def resolve_acp_permission(
 
 
 def _sse_frame(name: str, payload: dict[str, Any], *, event_id: int | None = None) -> bytes:
+    safe_name = name.replace("\r", "").replace("\n", "") or "message"
     body = json.dumps(payload, ensure_ascii=False, default=str)
     prefix = f"id: {event_id}\n" if event_id is not None else ""
-    return f"{prefix}event: {name}\ndata: {body}\n\n".encode()
+    return f"{prefix}event: {safe_name}\ndata: {body}\n\n".encode()
 
 
 __all__ = [
