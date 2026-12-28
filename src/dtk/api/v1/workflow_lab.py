@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Path, Query, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -32,6 +32,7 @@ from dtk.db.models import (
 )
 from dtk.services import download_requests
 from dtk.workflow_lab.breakdown import BreakdownPipelineService
+from dtk.workflow_lab.capability_scanner import VideoMakerCapabilityScanner
 from dtk.workflow_lab.frames import resolve_frame_file
 from dtk.workflow_lab.media import (
     cleanup_workspace,
@@ -39,6 +40,7 @@ from dtk.workflow_lab.media import (
     resolve_workspace_dir,
     workspace_relative_dir,
 )
+from dtk.workflow_lab.skill_studio import SkillDraftFile, SkillStudioService
 from dtk.workflow_lab.transcript import TranscriptPipelineService, TranscriptResult
 
 router = APIRouter(prefix="/api/v1/workflow-lab", tags=["workflow_lab"])
@@ -102,6 +104,34 @@ class WorkflowLabAnalyzeFramesRequest(BaseModel):
     )
 
 
+class WorkflowLabGenerateSkillRequest(BaseModel):
+    """Payload to start Stage 3 capability alignment and director skill draft generation."""
+
+    agent_id: str = Field(
+        description="Identifier of the local ACP agent (built-in or custom) to run Stage 3.",
+    )
+    force: bool = Field(
+        default=False,
+        description="Re-run Stage 3 even if a previous skill draft already exists or stalled.",
+    )
+    target_slug: str | None = Field(
+        default=None,
+        description="Optional kebab-case slug override for the generated director skill.",
+    )
+
+
+class WorkflowLabSkillDraftUpdateRequest(BaseModel):
+    """Payload to save manual edits to a director skill draft and run static validation."""
+
+    slug: str | None = Field(
+        default=None,
+        description="Optional expected skill slug verified against SKILL.md frontmatter name.",
+    )
+    files: list[SkillDraftFile] = Field(
+        description="Complete list of relative text files composing the director skill draft.",
+    )
+
+
 def _service(request: Request) -> TranscriptPipelineService:
     service: TranscriptPipelineService = request.app.state.workflow_lab_transcripts
     return service
@@ -112,12 +142,27 @@ def _breakdown_service(request: Request) -> BreakdownPipelineService:
     return service
 
 
+def _capability_scanner(request: Request) -> VideoMakerCapabilityScanner:
+    scanner: VideoMakerCapabilityScanner = request.app.state.workflow_lab_capability_scanner
+    return scanner
+
+
+def _skill_studio_service(request: Request) -> SkillStudioService:
+    service: SkillStudioService = request.app.state.workflow_lab_skill_studio
+    return service
+
+
 def _serialize_item(item: WorkflowLabItem) -> dict[str, Any]:
     breakdown_error: str | None = None
     if isinstance(item.breakdown_json, dict):
         raw_err = item.breakdown_json.get("error")
         if isinstance(raw_err, str) and raw_err:
             breakdown_error = raw_err
+    skill_error: str | None = None
+    if isinstance(item.skill_draft_json, dict):
+        raw_skill_err = item.skill_draft_json.get("error")
+        if isinstance(raw_skill_err, str) and raw_skill_err:
+            skill_error = raw_skill_err
     return {
         "id": str(item.id),
         "download_id": str(item.download_id) if item.download_id else None,
@@ -138,6 +183,7 @@ def _serialize_item(item: WorkflowLabItem) -> dict[str, Any]:
         "skill_status": item.skill_status,
         "transcript_error": item.transcript_error,
         "breakdown_error": breakdown_error,
+        "skill_error": skill_error,
         "transcript": item.transcript_json,
         "breakdown": item.breakdown_json,
         "capability_gap": item.capability_gap_json,
@@ -416,6 +462,8 @@ async def delete_workflow_lab_item(
 
     service = _service(request)
     breakdown_service = _breakdown_service(request)
+    skill_studio_service = _skill_studio_service(request)
+    await skill_studio_service.cancel_item(item.id, session_id=item.active_acp_session_id)
     await breakdown_service.cancel_item(item.id, session_id=item.active_acp_session_id)
     await service.cancel_item(item.id, session_id=item.active_acp_session_id)
     cleanup_workspace(service.data_dir, item.workspace_dir)
@@ -454,6 +502,14 @@ async def start_workflow_lab_transcription(
             "cannot run Stage 1 transcription while Stage 2 frame breakdown is in progress",
             details={"item_id": str(item.id), "breakdown_status": item.breakdown_status},
         )
+    if _skill_studio_service(request).is_running(item.id) or item.skill_status in (
+        "pending",
+        "running",
+    ):
+        raise InvalidParam(
+            "cannot run Stage 1 transcription while Stage 3 skill generation is in progress",
+            details={"item_id": str(item.id), "skill_status": item.skill_status},
+        )
     updated = await _service(request).start_transcription(
         db,
         item,
@@ -490,6 +546,14 @@ async def update_workflow_lab_transcript(
             "cannot edit transcript while Stage 2 frame breakdown is in progress",
             details={"item_id": str(item.id), "breakdown_status": item.breakdown_status},
         )
+    if _skill_studio_service(request).is_running(item.id) or item.skill_status in (
+        "pending",
+        "running",
+    ):
+        raise InvalidParam(
+            "cannot edit transcript while Stage 3 skill generation is in progress",
+            details={"item_id": str(item.id), "skill_status": item.skill_status},
+        )
     updated = await _service(request).save_manual_transcript(db, item, body)
     return ok(request, _serialize_item(updated))
 
@@ -516,6 +580,14 @@ async def start_workflow_lab_frame_analysis(
     _ = principal
     db: AsyncSession = request.state.db
     item = await _get_item_or_404(db, item_id)
+    if _skill_studio_service(request).is_running(item.id) or item.skill_status in (
+        "pending",
+        "running",
+    ):
+        raise InvalidParam(
+            "cannot run Stage 2 frame breakdown while Stage 3 skill generation is in progress",
+            details={"item_id": str(item.id), "skill_status": item.skill_status},
+        )
     stage1_running = _service(request).is_running(item.id)
     updated = await _breakdown_service(request).start_breakdown(
         db,
@@ -553,6 +625,120 @@ async def get_workflow_lab_frame(
         path=frame_path,
         media_type=media_type,
         headers={"Cache-Control": "private, max-age=3600"},
+    )
+
+
+@router.get(
+    "/capabilities",
+    summary="Inspect video_maker capability catalog",
+    openapi_extra={I18N_KEY: "workflow_lab_capabilities_get"},
+)
+async def get_workflow_lab_capabilities(
+    request: Request,
+    refresh: bool = Query(
+        default=False,
+        description="Bypass the in-memory cache and rescan the configured video_maker repository.",
+    ),
+    principal: Principal = Depends(manage_pool),
+) -> Any:
+    """Return a read-only snapshot of ``video_maker`` skills, MCP tools, and video modes.
+
+    When ``DTK_VIDEO_MAKER_REPO_PATH`` is absent or unmounted, returns the
+    built-in baseline capability snapshot without raising an error.
+    """
+    _ = principal
+    snapshot = _capability_scanner(request).get_snapshot(refresh=refresh)
+    return ok(request, snapshot.model_dump())
+
+
+@router.post(
+    "/items/{item_id}/generate-skill",
+    summary="Start Stage 3 skill draft generation",
+    status_code=202,
+    openapi_extra={I18N_KEY: "workflow_lab_items_generate_skill", **ACCEPTED_RESPONSES},
+)
+async def start_workflow_lab_skill_generation(
+    request: Request,
+    body: WorkflowLabGenerateSkillRequest,
+    item_id: uuid.UUID = ITEM_ID_PATH,
+    principal: Principal = Depends(manage_pool),
+) -> Any:
+    """Start Stage 3 ACP capability alignment and director skill draft generation asynchronously.
+
+    Requires completed Stage 1 transcript and Stage 2 shot breakdown. Aligns the
+    breakdown against the read-only ``video_maker`` capability catalog, generates
+    copy-ready Plane gap cards and a parameterized director skill draft, and
+    executes static validation automatically.
+    """
+    _ = principal
+    db: AsyncSession = request.state.db
+    item = await _get_item_or_404(db, item_id)
+    updated = await _skill_studio_service(request).start_generation(
+        db,
+        item,
+        agent_id=body.agent_id,
+        force=body.force,
+        target_slug=body.target_slug,
+        stage1_running=_service(request).is_running(item.id),
+        stage2_running=_breakdown_service(request).is_running(item.id),
+    )
+    return ok(request, _serialize_item(updated), status_code=202)
+
+
+@router.put(
+    "/items/{item_id}/skill-draft",
+    summary="Update and validate skill draft",
+    openapi_extra={I18N_KEY: "workflow_lab_items_skill_draft_update"},
+)
+async def update_workflow_lab_skill_draft(
+    request: Request,
+    body: WorkflowLabSkillDraftUpdateRequest,
+    item_id: uuid.UUID = ITEM_ID_PATH,
+    principal: Principal = Depends(manage_pool),
+) -> Any:
+    """Save online edits to a director skill draft and return live static validation.
+
+    Persists the edited files to the database and item workspace while running
+    the ``video_maker``-aligned static validator on every save.
+    """
+    _ = principal
+    db: AsyncSession = request.state.db
+    item = await _get_item_or_404(db, item_id)
+    updated = await _skill_studio_service(request).save_skill_draft(
+        db,
+        item,
+        files=body.files,
+        slug=body.slug,
+    )
+    return ok(request, _serialize_item(updated))
+
+
+@router.get(
+    "/items/{item_id}/skill-draft.zip",
+    summary="Download validated skill draft ZIP",
+    openapi_extra={I18N_KEY: "workflow_lab_items_skill_draft_zip"},
+)
+async def download_workflow_lab_skill_draft_zip(
+    request: Request,
+    item_id: uuid.UUID = ITEM_ID_PATH,
+    principal: Principal = Depends(manage_pool),
+) -> Response:
+    """Export a validated director skill draft as a ``<slug>/...`` ZIP archive.
+
+    Re-runs static validation before packing and rejects invalid drafts with
+    HTTP 400 and structured issue diagnostics.
+    """
+    _ = principal
+    db: AsyncSession = request.state.db
+    item = await _get_item_or_404(db, item_id)
+    filename, zip_bytes = _skill_studio_service(request).export_skill_zip(item)
+    return Response(
+        content=zip_bytes,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
     )
 
 
