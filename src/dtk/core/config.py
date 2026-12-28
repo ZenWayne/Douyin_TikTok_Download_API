@@ -72,6 +72,14 @@ class BootstrapSettings(BaseSettings):
     transcriber_token: str = ""
     transcriber_timeout_seconds: int = 3600
     transcriber_normalization_failure_policy: str = "fallback"
+    #: Local directory for internal Workflow Lab metadata and custom ACP agent
+    #: definitions. Kept outside the database so self-hosted R&D tooling needs
+    #: no extra schema migration.
+    workflow_lab_data_dir: str = "data/workflow_lab"
+    #: Seconds an idle ACP subprocess stays warm before automatic reclamation.
+    acp_idle_timeout_seconds: int = Field(default=300, ge=10)
+    #: Seconds a manual ACP permission request waits before auto-cancelling.
+    acp_permission_timeout_seconds: int = Field(default=60, ge=1)
 
     @field_validator("secret_key")
     @classmethod

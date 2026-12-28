@@ -189,7 +189,8 @@
       "setup": "First-run: the only endpoints that answer before an administrator exists.",
       "system": "Health, version and diagnostics.",
       "tasks": "Asynchronous task submission, polling and events.",
-      "tools": "Building blocks: link parsing, signing and guest identity minting."
+      "tools": "Building blocks: link parsing, signing and guest identity minting.",
+      "workflow_lab_acp": "Local ACP multimodal agent engine management, session event streams, and permission controls."
     },
     "op": {
       "transcriptions_create": {
@@ -703,6 +704,30 @@
       "trending": {
         "summary": "What people are searching for",
         "description": "A trending board, whole: the phrases people are searching for, ranked, with their heat and the platform's own page for each. Douyin's four boards."
+      },
+      "workflow_lab_acp_agents_list": {
+        "summary": "List ACP agents",
+        "description": "List built-in and custom local ACP agents with live PATH availability probes."
+      },
+      "workflow_lab_acp_agents_create": {
+        "summary": "Register a custom ACP agent",
+        "description": "Validate and persist a custom local ACP agent definition without overriding built-in presets."
+      },
+      "workflow_lab_acp_agents_delete": {
+        "summary": "Delete a custom ACP agent",
+        "description": "Remove a previously registered custom ACP agent definition. Built-in presets cannot be deleted."
+      },
+      "workflow_lab_acp_session_events": {
+        "summary": "Stream ACP session events",
+        "description": "Stream live and buffered ACP session/update events over Server-Sent Events."
+      },
+      "workflow_lab_acp_session_cancel": {
+        "summary": "Cancel an ACP session turn",
+        "description": "Send session/cancel to abort an in-flight ACP turn and clear pending permissions."
+      },
+      "workflow_lab_acp_permission_resolve": {
+        "summary": "Resolve an ACP permission request",
+        "description": "Approve, deny, or cancel a pending session/request_permission prompt."
       }
     },
     "param": {
@@ -782,7 +807,10 @@
       "user_id": "The console account to act on.",
       "wait": "Hold the connection until the task finishes, up to this many seconds - this is how to make the call synchronous. Finished in time gives 200 with the result; not finished gives 202 with the task id and `state: running`, which is not an error and loses nothing. Above the instance ceiling shown as `maximum` it is a 400, rejected rather than shortened. Omitted or 0 returns 202 at once. See the description at the top of this document.",
       "serves": "Only identities rotation may hand out for this endpoint, such as `douyin.author_posts`: those in ordinary rotation and those limited to a list that names it. Reserved identities never match, and guests do not where the endpoint needs a login from its first page.",
-      "ready": "Only identities the scheduler would hand out now: active, or degraded as a fallback. With `serves`, the identities the coverage card counts as able to serve that endpoint."
+      "ready": "Only identities the scheduler would hand out now: active, or degraded as a fallback. With `serves`, the identities the coverage card counts as able to serve that endpoint.",
+      "agent_id": "Identifier of the ACP agent definition.",
+      "session_id": "Identifier of the active ACP session.",
+      "after_seq": "Replay buffered events strictly after this sequence number."
     },
     "field": {
       "ApiKeyCreate": {
@@ -995,6 +1023,17 @@
       },
       "IdentityUpdate": {
         "note": "The note, or null to clear it. One line, at most 200 characters once trimmed; blank clears it too. Required, so that an empty body cannot read as clearing it."
+      },
+      "AcpAgentCreateRequest": {
+        "id": "Unique slug identifier for the custom ACP agent (lowercase, digits, - or _).",
+        "name": "Human-readable display name for the ACP agent.",
+        "command": "Executable name on PATH or absolute binary path to launch.",
+        "args": "Command-line argument list passed directly to create_subprocess_exec.",
+        "env": "Optional environment variables merged into the agent subprocess environment."
+      },
+      "AcpPermissionResolveRequest": {
+        "decision": "Operator decision for the permission prompt: allow, deny, or cancel.",
+        "option_id": "Optional ACP optionId selected from the permission prompt options."
       }
     },
     "response": {

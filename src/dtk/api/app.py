@@ -110,10 +110,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     app.state.config = await load_config()
     await start_watcher(app)
+    app.state.acp_manager.start()
     log.info("api.started", version=__version__, settings_version=app.state.config.version)
     try:
         yield
     finally:
+        await app.state.acp_manager.shutdown()
         await stop_watcher(app)
         await close_redis()
         await dispose_engine()
@@ -164,6 +166,14 @@ def create_app(settings: BootstrapSettings | None = None) -> FastAPI:
     # Replaced during lifespan by the database-backed snapshot; defaults keep the
     # app importable and testable without a database.
     app.state.config = Config.defaults()
+    from dtk.workflow_lab.acp.agents import AcpAgentStore
+    from dtk.workflow_lab.acp.engine import AcpSessionManager
+
+    app.state.acp_manager = AcpSessionManager(
+        AcpAgentStore(settings.workflow_lab_data_dir),
+        idle_timeout_seconds=float(settings.acp_idle_timeout_seconds),
+        permission_timeout_seconds=float(settings.acp_permission_timeout_seconds),
+    )
 
     # Order matters: the outermost middleware runs first on the way in, and
     # every middleware here is mounted unconditionally. Nothing may depend on a

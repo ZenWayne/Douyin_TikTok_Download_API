@@ -46,6 +46,7 @@ PROTECTED_PREFIXES: Final[tuple[str, ...]] = (
     "/api/v1/admin",
     "/api/v1/auth",
     "/api/setup",
+    "/api/v1/workflow-lab",
 )
 
 #: The identity an unauthenticated caller is given on an opened endpoint. It is
