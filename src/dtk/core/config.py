@@ -90,6 +90,11 @@ class BootstrapSettings(BaseSettings):
     workflow_lab_max_frames_per_call: int = Field(default=24, ge=1, le=60)
     #: Maximum total dynamic frames extracted across one Stage 2 session.
     workflow_lab_max_total_frames: int = Field(default=96, ge=4, le=500)
+    #: Timeout in seconds for one Stage 3 ACP capability mapping and skill draft turn.
+    workflow_lab_skill_timeout_seconds: int = Field(default=300, ge=10)
+    #: Read-only path to a local video_maker checkout for capability scanning.
+    #: Falls back gracefully to a built-in baseline snapshot when absent.
+    video_maker_repo_path: str = "/home/wayne/tools/video_maker"
     #: Seconds an idle ACP subprocess stays warm before automatic reclamation.
     acp_idle_timeout_seconds: int = Field(default=300, ge=10)
     #: Seconds a manual ACP permission request waits before auto-cancelling.

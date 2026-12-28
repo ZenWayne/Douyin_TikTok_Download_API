@@ -761,6 +761,22 @@
       "workflow_lab_items_frame_get": {
         "summary": "Fetch a Workflow Lab frame image",
         "description": "Fetch overview_grid.jpg or an extracted keyframe image from the item's isolated workspace."
+      },
+      "workflow_lab_capabilities_get": {
+        "summary": "Inspect video_maker capability catalog",
+        "description": "Return a read-only snapshot of video_maker skills, MCP tools, and video generation modes (falling back to a built-in snapshot when unmounted)."
+      },
+      "workflow_lab_items_generate_skill": {
+        "summary": "Start Stage 3 skill draft generation",
+        "description": "Start Stage 3 ACP capability alignment and parameterized director skill draft generation asynchronously."
+      },
+      "workflow_lab_items_skill_draft_update": {
+        "summary": "Update and validate skill draft",
+        "description": "Save online edits to a director skill draft and return live static validation diagnostics."
+      },
+      "workflow_lab_items_skill_draft_zip": {
+        "summary": "Download validated skill draft ZIP",
+        "description": "Validate and export the director skill draft as a <slug>/SKILL.md + <slug>/references/... ZIP archive."
       }
     },
     "param": {
@@ -1086,6 +1102,19 @@
       "WorkflowLabAnalyzeFramesRequest": {
         "agent_id": "Identifier of the local ACP agent (built-in or custom) to run Stage 2.",
         "force": "Re-run Stage 2 even if a previous breakdown already exists or stalled."
+      },
+      "WorkflowLabGenerateSkillRequest": {
+        "agent_id": "Identifier of the local ACP agent (built-in or custom) to run Stage 3.",
+        "force": "Re-run Stage 3 even if a previous skill draft already exists or stalled.",
+        "target_slug": "Optional kebab-case slug override for the generated director skill."
+      },
+      "WorkflowLabSkillDraftUpdateRequest": {
+        "slug": "Optional expected skill slug verified against SKILL.md frontmatter name.",
+        "files": "Complete list of relative text files composing the director skill draft."
+      },
+      "SkillDraftFile": {
+        "path": "Relative POSIX path inside the skill package (e.g. SKILL.md or references/shot-blueprint.md).",
+        "content": "Full UTF-8 text content of the file."
       },
       "TranscriptResult": {
         "has_speech": "True when spoken dialogue or voiceover is present; false for music-only videos.",

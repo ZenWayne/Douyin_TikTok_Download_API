@@ -115,6 +115,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        await app.state.workflow_lab_skill_studio.shutdown()
         await app.state.workflow_lab_breakdown.shutdown()
         await app.state.workflow_lab_transcripts.shutdown()
         await app.state.acp_manager.shutdown()
@@ -171,6 +172,8 @@ def create_app(settings: BootstrapSettings | None = None) -> FastAPI:
     from dtk.workflow_lab.acp.agents import AcpAgentStore
     from dtk.workflow_lab.acp.engine import AcpSessionManager
     from dtk.workflow_lab.breakdown import BreakdownPipelineService
+    from dtk.workflow_lab.capability_scanner import VideoMakerCapabilityScanner
+    from dtk.workflow_lab.skill_studio import SkillStudioService
     from dtk.workflow_lab.transcript import TranscriptPipelineService
 
     app.state.acp_manager = AcpSessionManager(
@@ -192,6 +195,15 @@ def create_app(settings: BootstrapSettings | None = None) -> FastAPI:
         breakdown_timeout_seconds=float(settings.workflow_lab_breakdown_timeout_seconds),
         max_frames_per_call=settings.workflow_lab_max_frames_per_call,
         max_total_frames=settings.workflow_lab_max_total_frames,
+    )
+    app.state.workflow_lab_capability_scanner = VideoMakerCapabilityScanner(
+        settings.video_maker_repo_path,
+    )
+    app.state.workflow_lab_skill_studio = SkillStudioService(
+        app.state.acp_manager,
+        app.state.workflow_lab_capability_scanner,
+        data_dir=settings.workflow_lab_data_dir,
+        skill_timeout_seconds=float(settings.workflow_lab_skill_timeout_seconds),
     )
 
     # Order matters: the outermost middleware runs first on the way in, and
