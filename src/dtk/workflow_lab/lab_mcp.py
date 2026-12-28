@@ -188,7 +188,11 @@ class LabMcpRegistry:
         return None
 
 
-def _tool_definitions() -> list[dict[str, Any]]:
+def _tool_definitions(
+    *,
+    max_frames_per_call: int = DEFAULT_MAX_FRAMES_PER_CALL,
+) -> list[dict[str, Any]]:
+    default_max_frames = min(8, max(1, max_frames_per_call))
     return [
         {
             "name": "get_video_context",
@@ -206,7 +210,7 @@ def _tool_definitions() -> list[dict[str, Any]]:
             "name": "extract_frames_range",
             "description": (
                 "Extract a high-density burst of frames from [start_sec, end_sec] at "
-                f"{MIN_FPS}-{MAX_FPS} fps (up to {DEFAULT_MAX_FRAMES_PER_CALL} frames per call) "
+                f"{MIN_FPS}-{MAX_FPS} fps (up to {max_frames_per_call} frames per call) "
                 "to inspect hooks, fast cuts, visual effects, or climax details."
             ),
             "inputSchema": {
@@ -232,8 +236,8 @@ def _tool_definitions() -> list[dict[str, Any]]:
                     "max_frames": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": DEFAULT_MAX_FRAMES_PER_CALL,
-                        "default": 8,
+                        "maximum": max_frames_per_call,
+                        "default": default_max_frames,
                         "description": "Maximum number of frames to extract in this call.",
                     },
                     "reason": {
@@ -353,11 +357,12 @@ async def _handle_tool_call(
         }
 
     if name == "extract_frames_range":
+        default_max_frames = min(8, max(1, scope.budget.max_frames_per_call))
         try:
             start_sec = float(arguments["start_sec"])
             end_sec = float(arguments["end_sec"])
             fps = float(arguments.get("fps", 2.0))
-            max_frames = int(arguments.get("max_frames", 8))
+            max_frames = int(arguments.get("max_frames", default_max_frames))
             reason = str(arguments.get("reason", "") or "").strip()
         except (KeyError, TypeError, ValueError) as exc:
             return _tool_error(f"invalid arguments for extract_frames_range: {exc}")
@@ -539,7 +544,10 @@ def build_lab_mcp_asgi_app(registry: LabMcpRegistry) -> Starlette:
             return _jsonrpc_ok(rpc_id, {})
 
         if method == "tools/list":
-            return _jsonrpc_ok(rpc_id, {"tools": _tool_definitions()})
+            return _jsonrpc_ok(
+                rpc_id,
+                {"tools": _tool_definitions(max_frames_per_call=scope.budget.max_frames_per_call)},
+            )
 
         if method == "tools/call":
             if not isinstance(params, Mapping):
@@ -601,6 +609,7 @@ class LabMcpHttpServer:
         async with self._lock:
             if self._task is not None and not self._task.done() and self._port is not None:
                 return self.mcp_url
+            self._reset_state()
 
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)

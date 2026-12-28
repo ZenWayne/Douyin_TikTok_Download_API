@@ -578,6 +578,36 @@ async def test_frames_scene_cuts_overview_and_bounded_extraction(tmp_path: Path)
             duration_sec=duration_sec,
             budget=fresh_budget,
         )
+    with pytest.raises(InvalidParam, match="finite"):
+        await extract_frames_range(
+            video_link,
+            workspace_dir,
+            start_sec=float("nan"),
+            end_sec=1.0,
+            fps=2.0,
+            max_frames=2,
+            duration_sec=duration_sec,
+            budget=fresh_budget,
+        )
+    with pytest.raises(InvalidParam, match="finite"):
+        await extract_frames_range(
+            video_link,
+            workspace_dir,
+            start_sec=0.0,
+            end_sec=float("inf"),
+            fps=2.0,
+            max_frames=2,
+            duration_sec=None,
+            budget=fresh_budget,
+        )
+    with pytest.raises(InvalidParam, match="finite"):
+        await extract_frame_at(
+            video_link,
+            workspace_dir,
+            timestamp_sec=float("nan"),
+            duration_sec=duration_sec,
+            budget=fresh_budget,
+        )
 
 
 def test_frames_resolve_path_traversal_and_symlink_escape(tmp_path: Path) -> None:
@@ -649,13 +679,17 @@ async def test_mcp_auth_and_tool_calls_over_asgi(tmp_path: Path) -> None:
             json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
         )
         assert r_list.status_code == 200
-        tool_names = [t["name"] for t in r_list.json()["result"]["tools"]]
+        tools = r_list.json()["result"]["tools"]
+        tool_names = [t["name"] for t in tools]
         assert set(tool_names) == {
             "get_video_context",
             "extract_frames_range",
             "extract_frame_at",
             "save_shot_breakdown",
         }
+        range_tool = next(t for t in tools if t["name"] == "extract_frames_range")
+        assert range_tool["inputSchema"]["properties"]["max_frames"]["maximum"] == 4
+        assert range_tool["inputSchema"]["properties"]["max_frames"]["default"] == 4
 
         r_ctx = await client.post(
             LAB_MCP_PATH,
@@ -685,7 +719,6 @@ async def test_mcp_auth_and_tool_calls_over_asgi(tmp_path: Path) -> None:
                         "start_sec": 0.0,
                         "end_sec": 1.5,
                         "fps": 2.0,
-                        "max_frames": 3,
                         "reason": "hook check",
                     },
                 },
@@ -697,6 +730,23 @@ async def test_mcp_auth_and_tool_calls_over_asgi(tmp_path: Path) -> None:
         assert any(block["type"] == "image" for block in zoom_content[1:])
         assert len(scope.zoom_history) == 1
         assert scope.zoom_history[0].reason == "hook check"
+
+        # Non-finite float strings are rejected cleanly as MCP tool errors.
+        r_nan = await client.post(
+            LAB_MCP_PATH,
+            headers=headers,
+            json={
+                "jsonrpc": "2.0",
+                "id": 40,
+                "method": "tools/call",
+                "params": {
+                    "name": "extract_frame_at",
+                    "arguments": {"timestamp_sec": "nan", "reason": "bad"},
+                },
+            },
+        )
+        assert r_nan.status_code == 200
+        assert r_nan.json()["result"]["isError"] is True
 
         # Invalid breakdown returns MCP isError=True with validation details.
         r_bad = await client.post(
@@ -978,6 +1028,19 @@ async def test_api_analyze_frames_and_frame_serving(
                 f"/api/v1/workflow-lab/items/{item_id}/frames/missing_frame.jpg"
             )
             assert r_missing.status_code == 404
+
+            # Stage 1 transcribe & manual transcript edits are blocked while Stage 2 is running.
+            item.breakdown_status = "running"
+            r_stage1_blocked = await client.post(
+                f"/api/v1/workflow-lab/items/{item_id}/transcribe",
+                json={"agent_id": "mock-api-stage2", "force": True},
+            )
+            assert r_stage1_blocked.status_code == 400
+            r_edit_blocked = await client.put(
+                f"/api/v1/workflow-lab/items/{item_id}/transcript",
+                json=_sample_transcript().model_dump(mode="json"),
+            )
+            assert r_edit_blocked.status_code == 400
     finally:
         await app.state.workflow_lab_breakdown.shutdown()
         await app.state.workflow_lab_transcripts.shutdown()

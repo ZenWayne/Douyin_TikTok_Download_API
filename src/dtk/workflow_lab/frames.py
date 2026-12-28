@@ -368,6 +368,11 @@ async def _extract_single_jpeg(
                 timeout=timeout,
                 tool_name="ffmpeg",
             )
+        if not tmp_path.is_file() or tmp_path.stat().st_size == 0:
+            raise WorkflowLabMediaError(
+                "ffmpeg produced no frame image",
+                details={"video_path": str(video_path), "timestamp_sec": timestamp_sec},
+            )
         os.replace(tmp_path, output_path)
     except BaseException:
         with contextlib.suppress(OSError):
@@ -555,6 +560,11 @@ async def extract_frames_range(
     timeout: float = FFMPEG_FRAME_TIMEOUT_SECONDS,
 ) -> list[ExtractedFrame]:
     """Extract a bounded high-density burst of frames from ``[start_sec, end_sec]``."""
+    if not (math.isfinite(start_sec) and math.isfinite(end_sec) and math.isfinite(fps)):
+        raise InvalidParam(
+            "start_sec, end_sec, and fps must be finite numbers",
+            details={"start_sec": str(start_sec), "end_sec": str(end_sec), "fps": str(fps)},
+        )
     if start_sec < 0 or end_sec <= start_sec:
         raise InvalidParam(
             "start_sec must be >= 0 and strictly less than end_sec",
@@ -675,6 +685,11 @@ async def extract_frame_at(
     timeout: float = FFMPEG_FRAME_TIMEOUT_SECONDS,
 ) -> ExtractedFrame:
     """Extract one high-resolution JPEG frame at ``timestamp_sec``."""
+    if not math.isfinite(timestamp_sec):
+        raise InvalidParam(
+            "timestamp_sec must be a finite number",
+            details={"timestamp_sec": str(timestamp_sec)},
+        )
     if timestamp_sec < 0:
         raise InvalidParam(
             "timestamp_sec must be >= 0",

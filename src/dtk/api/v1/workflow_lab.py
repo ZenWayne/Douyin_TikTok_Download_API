@@ -446,6 +446,14 @@ async def start_workflow_lab_transcription(
     _ = principal
     db: AsyncSession = request.state.db
     item = await _get_item_or_404(db, item_id)
+    if _breakdown_service(request).is_running(item.id) or item.breakdown_status in (
+        "pending",
+        "running",
+    ):
+        raise InvalidParam(
+            "cannot run Stage 1 transcription while Stage 2 frame breakdown is in progress",
+            details={"item_id": str(item.id), "breakdown_status": item.breakdown_status},
+        )
     updated = await _service(request).start_transcription(
         db,
         item,
@@ -474,6 +482,14 @@ async def update_workflow_lab_transcript(
     _ = principal
     db: AsyncSession = request.state.db
     item = await _get_item_or_404(db, item_id)
+    if _breakdown_service(request).is_running(item.id) or item.breakdown_status in (
+        "pending",
+        "running",
+    ):
+        raise InvalidParam(
+            "cannot edit transcript while Stage 2 frame breakdown is in progress",
+            details={"item_id": str(item.id), "breakdown_status": item.breakdown_status},
+        )
     updated = await _service(request).save_manual_transcript(db, item, body)
     return ok(request, _serialize_item(updated))
 
