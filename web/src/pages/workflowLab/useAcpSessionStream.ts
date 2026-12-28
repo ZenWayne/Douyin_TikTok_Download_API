@@ -20,7 +20,8 @@ export interface StreamLogEntry {
 }
 
 const MAX_LOG_ENTRIES = 200
-const RECONNECT_DELAY_MS = 1_500
+const RECONNECT_BASE_DELAY_MS = 1_500
+const RECONNECT_MAX_DELAY_MS = 12_000
 
 function extractChunkText(payload: Record<string, unknown>): string {
   const content = payload.content
@@ -119,6 +120,22 @@ function appendEventToLog(entries: StreamLogEntry[], event: AcpSessionEvent): St
         timestamp,
       },
     ]
+  } else if (type === 'process_exited') {
+    const code =
+      typeof payload.returncode === 'number' ? `exit ${String(payload.returncode)}` : 'exited'
+    const stderrTail = typeof payload.stderr_tail === 'string' ? payload.stderr_tail.trim() : ''
+    const detail = stderrTail ? `${code}\n${stderrTail.slice(-400)}` : code
+    next = [
+      ...entries,
+      {
+        id: `${type}-${seq}`,
+        seq,
+        kind: 'lifecycle',
+        title: type,
+        body: detail,
+        timestamp,
+      },
+    ]
   } else {
     const detail =
       typeof payload.stop_reason === 'string'
@@ -189,11 +206,12 @@ export function useAcpSessionStream({
   }, [onTerminalEvent])
 
   useEffect(() => {
-    if (!sessionId) return
+    if (!sessionId || !active) return
 
     let disposed = false
     let closeCurrent: (() => void) | null = null
     let reconnectTimer: number | null = null
+    let consecutiveErrors = 0
     lastSeqRef.current = 0
 
     const connect = (): void => {
@@ -214,6 +232,7 @@ export function useAcpSessionStream({
         {
           onOpen: () => {
             if (disposed) return
+            consecutiveErrors = 0
             setStore((prev) => ({ ...prev, sessionId, connectionState: 'connected' }))
           },
           onEvent: (event) => {
@@ -260,7 +279,10 @@ export function useAcpSessionStream({
                 if (requestId) {
                   pending = pending.filter((item) => item.request_id !== requestId)
                 }
-              } else if (event.event_type === 'session_cancelled') {
+              } else if (
+                event.event_type === 'session_cancelled' ||
+                event.event_type === 'process_exited'
+              ) {
                 pending = []
               }
 
@@ -273,7 +295,8 @@ export function useAcpSessionStream({
 
             if (
               event.event_type === 'turn_completed' ||
-              event.event_type === 'session_cancelled'
+              event.event_type === 'session_cancelled' ||
+              event.event_type === 'process_exited'
             ) {
               onTerminalRef.current?.()
             }
@@ -298,8 +321,14 @@ export function useAcpSessionStream({
           onError: () => {
             if (disposed) return
             if (activeRef.current) {
+              consecutiveErrors += 1
+              const delay = Math.min(
+                RECONNECT_BASE_DELAY_MS * 2 ** (consecutiveErrors - 1),
+                RECONNECT_MAX_DELAY_MS,
+              )
               setStore((prev) => ({ ...prev, connectionState: 'error' }))
-              reconnectTimer = window.setTimeout(connect, RECONNECT_DELAY_MS)
+              onTerminalRef.current?.()
+              reconnectTimer = window.setTimeout(connect, delay)
             } else {
               setStore((prev) => ({ ...prev, connectionState: 'closed' }))
             }
@@ -316,14 +345,14 @@ export function useAcpSessionStream({
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer)
       closeCurrent?.()
     }
-  }, [sessionId])
+  }, [sessionId, active])
 
   const matchesSession = sessionId !== null && store.sessionId === sessionId
 
   return {
-    connectionState: matchesSession ? store.connectionState : 'idle',
+    connectionState: matchesSession ? (active ? store.connectionState : 'closed') : 'idle',
     entries: matchesSession ? store.entries : [],
-    pendingPermissions: matchesSession ? store.pendingPermissions : [],
+    pendingPermissions: matchesSession && active ? store.pendingPermissions : [],
     dismissPermission: (requestId: string) => {
       setStore((prev) => ({
         ...prev,

@@ -23,6 +23,7 @@ export const ACP_SSE_EVENT_TYPES = [
   'permission_resolved',
   'turn_completed',
   'session_cancelled',
+  'process_exited',
 ] as const
 
 export interface AcpEventStreamHandlers {
@@ -100,7 +101,7 @@ export function openAcpSessionEvents(
   })
 
   source.onerror = () => {
-    if (closed || source.readyState === EventSource.CLOSED) return
+    if (closed) return
     close()
     handlers.onError?.()
   }

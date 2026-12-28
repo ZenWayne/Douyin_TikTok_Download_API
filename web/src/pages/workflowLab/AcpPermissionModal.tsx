@@ -12,6 +12,8 @@ export interface AcpPermissionModalProps {
 }
 
 interface ResolveArgs {
+  sessionId: string
+  requestId: string
   decision: PermissionDecision
   optionId?: string
 }
@@ -21,19 +23,18 @@ export function AcpPermissionModal({ request, onResolved }: AcpPermissionModalPr
   const toast = useToast()
 
   const resolve = useApiMutation<unknown, ResolveArgs>(
-    (args) => {
-      if (!request) return Promise.resolve(null)
-      return apiPost(paths.workflowLab.acpPermission(request.session_id, request.request_id), {
+    (args) =>
+      apiPost(paths.workflowLab.acpPermission(args.sessionId, args.requestId), {
         decision: args.decision,
         option_id: args.optionId ?? null,
-      })
-    },
+      }),
     {
-      onSuccess: () => {
-        if (request) onResolved(request.request_id)
+      onSuccess: (_, args) => {
+        onResolved(args.requestId)
       },
-      onError: (err) => {
+      onError: (err, args) => {
         toast.error(err.message)
+        if (err.code === 'NOT_FOUND') onResolved(args.requestId)
       },
     },
   )
@@ -47,11 +48,21 @@ export function AcpPermissionModal({ request, onResolved }: AcpPermissionModalPr
 
   const serializedTool = request.tool_call ? JSON.stringify(request.tool_call, null, 2) : ''
 
+  const submit = (decision: PermissionDecision, optionId?: string): void => {
+    if (resolve.isPending) return
+    resolve.mutate({
+      sessionId: request.session_id,
+      requestId: request.request_id,
+      decision,
+      optionId,
+    })
+  }
+
   return (
     <Modal
       open
       onClose={() => {
-        resolve.mutate({ decision: 'cancel' })
+        submit('cancel')
       }}
       closeOnBackdrop={false}
       size="md"
@@ -66,7 +77,7 @@ export function AcpPermissionModal({ request, onResolved }: AcpPermissionModalPr
             variant="ghost"
             disabled={resolve.isPending}
             onClick={() => {
-              resolve.mutate({ decision: 'cancel' })
+              submit('cancel')
             }}
           >
             {t('workflowLab.permission.cancel')}
@@ -75,7 +86,7 @@ export function AcpPermissionModal({ request, onResolved }: AcpPermissionModalPr
             variant="danger"
             disabled={resolve.isPending}
             onClick={() => {
-              resolve.mutate({ decision: 'deny' })
+              submit('deny')
             }}
           >
             {t('workflowLab.permission.deny')}
@@ -95,7 +106,7 @@ export function AcpPermissionModal({ request, onResolved }: AcpPermissionModalPr
                   variant={decision === 'allow' ? 'primary' : 'secondary'}
                   loading={resolve.isPending}
                   onClick={() => {
-                    resolve.mutate({ decision, optionId })
+                    submit(decision, optionId)
                   }}
                 >
                   {label}
@@ -107,7 +118,7 @@ export function AcpPermissionModal({ request, onResolved }: AcpPermissionModalPr
               variant="primary"
               loading={resolve.isPending}
               onClick={() => {
-                resolve.mutate({ decision: 'allow' })
+                submit('allow')
               }}
             >
               {t('workflowLab.permission.allow')}

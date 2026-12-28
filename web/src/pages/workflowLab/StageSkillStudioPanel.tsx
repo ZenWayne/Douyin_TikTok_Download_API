@@ -2,8 +2,9 @@ import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Card, Input, StatusBadge, Textarea, useToast } from '@/components'
-import { useApiMutation, useApiQuery, useCopy, useFormatters } from '@/hooks'
+import { useApiMutation, useApiQuery, useFormatters } from '@/hooks'
 import { apiGet, apiPost, apiPut } from '@/lib/api'
+import { copyText } from '@/lib/clipboard'
 import { cn } from '@/lib/cn'
 import { paths } from '@/lib/endpoints'
 import {
@@ -80,7 +81,6 @@ export function StageSkillStudioPanel({
 }: StageSkillStudioPanelProps) {
   const { t } = useTranslation(['console', 'common'])
   const toast = useToast()
-  const { copy } = useCopy()
   const formatters = useFormatters()
 
   const [targetSlug, setTargetSlug] = useState('')
@@ -133,7 +133,7 @@ export function StageSkillStudioPanel({
   const prereqsReady =
     item.transcript_status === 'done' &&
     item.breakdown_status === 'done' &&
-    item.breakdown?.result !== null
+    Boolean(item.breakdown?.result)
   const canStart = Boolean(selectedAgentId) && prereqsReady && !stage3Active && !otherStageActive
 
   const startGenerate = useApiMutation<WorkflowLabItem, { force: boolean }>(
@@ -162,7 +162,7 @@ export function StageSkillStudioPanel({
   const saveDraft = useApiMutation<WorkflowLabItem, SkillDraftFile[]>(
     (files) =>
       apiPut<WorkflowLabItem>(paths.workflowLab.skillDraft(item.id), {
-        slug: item.skill_draft?.slug ?? null,
+        slug: null,
         files,
       }),
     {
@@ -282,7 +282,8 @@ export function StageSkillStudioPanel({
               {t('workflowLab.stage3.catalogStats', {
                 skills: capabilities.data.skills.length,
                 tools: capabilities.data.mcp_tools.length,
-                modes: capabilities.data.video_modes.filter((m) => m.available).length,
+                modes: (capabilities.data.video_generation_modes ?? []).filter((m) => m.available)
+                  .length,
               })}
             </span>
           </div>
@@ -390,8 +391,9 @@ export function StageSkillStudioPanel({
                 size="sm"
                 variant="secondary"
                 onClick={() => {
-                  void copy(buildFullGapReportMarkdown(item, mapping)).then(() => {
-                    toast.success(t('common:action.copied'))
+                  void copyText(buildFullGapReportMarkdown(item, mapping)).then((ok) => {
+                    if (ok) toast.success(t('common:action.copied'))
+                    else toast.error(t('common:action.copyFailed'))
                   })
                 }}
               >
@@ -426,8 +428,9 @@ export function StageSkillStudioPanel({
                         size="sm"
                         variant="secondary"
                         onClick={() => {
-                          void copy(gap.plane_issue_markdown).then(() => {
-                            toast.success(t('common:action.copied'))
+                          void copyText(gap.plane_issue_markdown).then((ok) => {
+                            if (ok) toast.success(t('common:action.copied'))
+                            else toast.error(t('common:action.copyFailed'))
                           })
                         }}
                       >

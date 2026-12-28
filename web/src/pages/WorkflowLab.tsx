@@ -1,3 +1,4 @@
+import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useLocation, useRoute } from 'wouter'
@@ -59,6 +60,7 @@ export default function WorkflowLab() {
   const toast = useToast()
   const formatters = useFormatters()
   const invalidate = useInvalidate()
+  const queryClient = useQueryClient()
   const [, navigate] = useLocation()
   const [matchedDetail, params] = useRoute('/workflow-lab/:id')
   const itemId = matchedDetail ? params.id : null
@@ -70,7 +72,11 @@ export default function WorkflowLab() {
   const [storedAgentId, setStoredAgentId] = useLocalStorageState<string>('workflowLab.agentId', '')
   const [agentsModalOpen, setAgentsModalOpen] = useState(false)
   const [deletingItem, setDeletingItem] = useState<WorkflowLabItem | null>(null)
-  const [currentTimeMs, setCurrentTimeMs] = useState(0)
+  const [playback, setPlayback] = useState<{ itemId: string | null; ms: number }>({
+    itemId: null,
+    ms: 0,
+  })
+  const currentTimeMs = playback.itemId === itemId ? playback.ms : 0
 
   const videoRef = useRef<HTMLVideoElement | null>(null)
 
@@ -131,6 +137,14 @@ export default function WorkflowLab() {
     void invalidate(ITEMS_KEY)
   }, [invalidate, itemId])
 
+  const handleItemUpdated = useCallback(
+    (updated: WorkflowLabItem) => {
+      queryClient.setQueryData([...ITEMS_KEY, 'detail', updated.id], updated)
+      void invalidate(ITEMS_KEY)
+    },
+    [invalidate, queryClient],
+  )
+
   const stream = useAcpSessionStream({
     sessionId: item?.active_acp_session_id ?? null,
     active,
@@ -178,17 +192,27 @@ export default function WorkflowLab() {
     }
   }
 
-  const handleSeekMs = useCallback((ms: number) => {
-    const video = videoRef.current
-    const targetSec = Math.max(0, ms / 1000)
-    setCurrentTimeMs(Math.max(0, Math.round(ms)))
-    if (!video) return
-    video.currentTime = targetSec
-    void video.play().catch(() => {
-      // Autoplay policies may block programmatic play; seeking still succeeds.
-    })
-    video.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
-  }, [])
+  const handleTimeUpdateMs = useCallback(
+    (ms: number) => {
+      setPlayback({ itemId, ms })
+    },
+    [itemId],
+  )
+
+  const handleSeekMs = useCallback(
+    (ms: number) => {
+      const video = videoRef.current
+      const targetSec = Math.max(0, ms / 1000)
+      setPlayback({ itemId, ms: Math.max(0, Math.round(ms)) })
+      if (!video) return
+      video.currentTime = targetSec
+      void video.play().catch(() => {
+        // Autoplay policies may block programmatic play; seeking still succeeds.
+      })
+      video.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    },
+    [itemId],
+  )
 
   const isBareDigits = DIGITS.test(sourceInput.trim())
 
@@ -318,7 +342,7 @@ export default function WorkflowLab() {
         onOpenManageAgents={() => {
           setAgentsModalOpen(true)
         }}
-        activeSessionId={item?.active_acp_session_id ?? null}
+        activeSessionId={active ? (item?.active_acp_session_id ?? null) : null}
         activeStageLabel={activeStageLabel}
         connectionState={stream.connectionState}
         pendingPermissionCount={stream.pendingPermissions.length}
@@ -369,7 +393,7 @@ export default function WorkflowLab() {
             }}
           />
         ) : item ? (
-          <div className="u-stack">
+          <div key={item.id} className="u-stack">
             <Card>
               <div className={styles.itemMetaHeader}>
                 <div className="u-stack-sm">
@@ -393,9 +417,9 @@ export default function WorkflowLab() {
               selectedAgentId={selectedAgentId}
               videoRef={videoRef}
               currentTimeMs={currentTimeMs}
-              onTimeUpdateMs={setCurrentTimeMs}
+              onTimeUpdateMs={handleTimeUpdateMs}
               onSeekMs={handleSeekMs}
-              onItemUpdated={handleRefreshItem}
+              onItemUpdated={handleItemUpdated}
               streamSessionId={item.active_acp_session_id}
               streamState={stream.connectionState}
               streamEntries={stream.entries}
@@ -406,7 +430,7 @@ export default function WorkflowLab() {
               item={item}
               selectedAgentId={selectedAgentId}
               onSeekMs={handleSeekMs}
-              onItemUpdated={handleRefreshItem}
+              onItemUpdated={handleItemUpdated}
               streamSessionId={item.active_acp_session_id}
               streamState={stream.connectionState}
               streamEntries={stream.entries}
@@ -417,7 +441,7 @@ export default function WorkflowLab() {
               item={item}
               selectedAgentId={selectedAgentId}
               onSeekMs={handleSeekMs}
-              onItemUpdated={handleRefreshItem}
+              onItemUpdated={handleItemUpdated}
               streamSessionId={item.active_acp_session_id}
               streamState={stream.connectionState}
               streamEntries={stream.entries}

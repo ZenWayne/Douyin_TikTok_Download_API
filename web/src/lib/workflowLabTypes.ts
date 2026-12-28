@@ -225,10 +225,12 @@ export interface VideoGenerationModeSummary {
 export interface CapabilityCatalogSnapshot {
   source: CatalogSource
   repo_path?: string | null
+  repo_available?: boolean
   scanned_at: string
   skills: VideoMakerSkillSummary[]
   mcp_tools: VideoMakerMcpToolSummary[]
-  video_modes: VideoGenerationModeSummary[]
+  video_generation_modes: VideoGenerationModeSummary[]
+  summary?: Record<string, number>
 }
 
 export interface CapabilityReuseItem {

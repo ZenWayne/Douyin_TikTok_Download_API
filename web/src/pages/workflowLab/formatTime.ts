@@ -13,6 +13,18 @@ export function formatMs(ms: number | null | undefined): string {
   return hours > 0 ? `${hours}:${clock}` : clock
 }
 
+/**
+ * Format milliseconds for editable inputs, preserving sub-second precision
+ * (`MM:SS.mmm`) when the timestamp is not an exact whole second.
+ */
+export function formatMsPrecise(ms: number | null | undefined): string {
+  if (ms === null || ms === undefined || !Number.isFinite(ms)) return '00:00'
+  const clamped = Math.max(0, Math.round(ms))
+  const base = formatMs(clamped)
+  const millis = clamped % 1000
+  return millis > 0 ? `${base}.${String(millis).padStart(3, '0')}` : base
+}
+
 export function formatSec(sec: number | null | undefined): string {
   if (sec === null || sec === undefined || !Number.isFinite(sec)) return '--:--'
   return formatMs(sec * 1000)

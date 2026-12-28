@@ -24,7 +24,7 @@ import {
 
 import styles from '../WorkflowLab.module.css'
 import { AcpStreamLog } from './AcpStreamLog'
-import { formatMs, parseTimeToMs } from './formatTime'
+import { formatMs, formatMsPrecise, parseTimeToMs } from './formatTime'
 import type { StreamConnectionState, StreamLogEntry } from './useAcpSessionStream'
 
 export interface StageTranscriptPanelProps {
@@ -65,8 +65,8 @@ function toEditable(transcript: TranscriptResult): EditableTranscript {
     hook_opening_line: transcript.hook_opening_line,
     bgm_and_sfx_notes: transcript.bgm_and_sfx_notes,
     segments: transcript.segments.map((seg) => ({
-      startText: formatMs(seg.start_ms),
-      endText: formatMs(seg.end_ms),
+      startText: formatMsPrecise(seg.start_ms),
+      endText: formatMsPrecise(seg.end_ms),
       speaker: seg.speaker,
       text: seg.text,
       on_screen_caption: seg.on_screen_caption,
@@ -286,7 +286,11 @@ export function StageTranscriptPanel({
         </div>
 
         <div className={cn(styles.transcriptColumn, 'u-stack')}>
-          {stage1Active || (streamSessionId && item.transcript_status !== 'idle') ? (
+          {stage1Active ||
+          (!otherStageActive &&
+            streamEntries.length > 0 &&
+            item.breakdown_status === 'idle' &&
+            item.skill_status === 'idle') ? (
             <AcpStreamLog
               sessionId={streamSessionId}
               connectionState={streamState}
