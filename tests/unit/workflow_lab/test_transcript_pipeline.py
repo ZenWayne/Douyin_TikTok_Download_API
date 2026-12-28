@@ -5,11 +5,14 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import os
+import shutil
+import stat
 import subprocess
 import sys
 import textwrap
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -202,8 +205,79 @@ MOCK_TRANSCRIPT_ACP_SCRIPT = textwrap.dedent(
 )
 
 
-def _generate_synthetic_video(target: Path, *, with_audio: bool) -> None:
+def _install_media_tool_shims(bin_dir: Path) -> None:
+    """Create executable Python shims for ffprobe and ffmpeg when absent from PATH."""
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    shebang = f"#!{sys.executable}\n"
+
+    ffprobe_shim = bin_dir / "ffprobe"
+    ffprobe_shim.write_text(
+        shebang
+        + textwrap.dedent(
+            """\
+            import json
+            import pathlib
+            import sys
+
+            target = pathlib.Path(sys.argv[-1])
+            raw = target.read_bytes()
+            is_silent = b"SHIM_SILENT" in raw
+            streams = [
+                {
+                    "codec_type": "video",
+                    "codec_name": "h264",
+                    "width": 160,
+                    "height": 120,
+                    "avg_frame_rate": "15/1",
+                    "r_frame_rate": "15/1",
+                    "duration": "1.000000",
+                }
+            ]
+            if not is_silent:
+                streams.append(
+                    {
+                        "codec_type": "audio",
+                        "codec_name": "aac",
+                        "sample_rate": "44100",
+                        "channels": 1,
+                    }
+                )
+            payload = {
+                "format": {"duration": "1.000000", "size": str(len(raw))},
+                "streams": streams,
+            }
+            sys.stdout.write(json.dumps(payload))
+            sys.stdout.flush()
+            """
+        ),
+        encoding="utf-8",
+    )
+    ffprobe_shim.chmod(ffprobe_shim.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+    ffmpeg_shim = bin_dir / "ffmpeg"
+    ffmpeg_shim.write_text(
+        shebang
+        + textwrap.dedent(
+            """\
+            import pathlib
+            import sys
+
+            out_path = pathlib.Path(sys.argv[-1])
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_bytes(b"ID3\\x03\\x00\\x00\\x00\\x00\\x00\\x00" + b"\\xff\\xfb\\x90\\x00" * 16)
+            """
+        ),
+        encoding="utf-8",
+    )
+    ffmpeg_shim.chmod(ffmpeg_shim.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+
+def _generate_synthetic_video(target: Path, *, with_audio: bool, use_real_ffmpeg: bool) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
+    if not use_real_ffmpeg:
+        marker = b"SHIM_WITH_AUDIO" if with_audio else b"SHIM_SILENT"
+        target.write_bytes(b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom" + marker)
+        return
     cmd = [
         "ffmpeg",
         "-y",
@@ -224,17 +298,29 @@ def _generate_synthetic_video(target: Path, *, with_audio: bool) -> None:
 
 
 @pytest.fixture(scope="module")
-def synthetic_videos(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
+def synthetic_videos(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, Path]]:
     root = tmp_path_factory.mktemp("workflow_lab_media")
-    with_audio = root / "douyin" / "author1" / "1001" / "video.mp4"
-    silent = root / "douyin" / "author1" / "1002" / "video.mp4"
-    _generate_synthetic_video(with_audio, with_audio=True)
-    _generate_synthetic_video(silent, with_audio=False)
-    return {
-        "root": root,
-        "with_audio": with_audio,
-        "silent": silent,
-    }
+    has_real_tools = bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))
+    original_path = os.environ.get("PATH", "")
+
+    if not has_real_tools:
+        shim_bin = tmp_path_factory.mktemp("workflow_lab_shims")
+        _install_media_tool_shims(shim_bin)
+        os.environ["PATH"] = f"{shim_bin}{os.pathsep}{original_path}"
+
+    try:
+        with_audio = root / "douyin" / "author1" / "1001" / "video.mp4"
+        silent = root / "douyin" / "author1" / "1002" / "video.mp4"
+        _generate_synthetic_video(with_audio, with_audio=True, use_real_ffmpeg=has_real_tools)
+        _generate_synthetic_video(silent, with_audio=False, use_real_ffmpeg=has_real_tools)
+        yield {
+            "root": root,
+            "with_audio": with_audio,
+            "silent": silent,
+        }
+    finally:
+        if not has_real_tools:
+            os.environ["PATH"] = original_path
 
 
 @pytest.fixture
