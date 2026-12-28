@@ -17,6 +17,7 @@ import {
   ChevronRightIcon,
   ClockIcon,
   DownloadIcon,
+  FlaskIcon,
   GaugeIcon,
   GlobeIcon,
   IdCardIcon,
@@ -57,6 +58,7 @@ const NAV_ICONS: Record<NavIconName, (props: IconProps) => ReactElement> = {
   users: UsersIcon,
   blocks: BlocksIcon,
   captions: CaptionsIcon,
+  flask: FlaskIcon,
 }
 
 export interface SidebarProps {

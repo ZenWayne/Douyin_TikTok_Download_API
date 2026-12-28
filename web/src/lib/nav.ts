@@ -35,6 +35,7 @@ export type NavIconName =
   | 'lock'
   | 'blocks'
   | 'captions'
+  | 'flask'
 
 export interface NavItem {
   path: string
@@ -65,6 +66,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { path: '/library', labelKey: 'nav.library', group: 'content', icon: 'archive', demo: true },
   { path: '/downloads', labelKey: 'nav.downloads', group: 'content', icon: 'download', demo: true },
   { path: '/transcriptions', labelKey: 'nav.transcriptions', group: 'content', icon: 'captions' },
+  { path: '/workflow-lab', labelKey: 'nav.workflowLab', group: 'content', icon: 'flask' },
   { path: '/watchlist', labelKey: 'nav.watchlist', group: 'content', icon: 'clock' },
   { path: '/playground', labelKey: 'nav.playground', group: 'developer', icon: 'terminal', demo: true },
   { path: '/tools', labelKey: 'nav.tools', group: 'developer', icon: 'blocks', demo: true },

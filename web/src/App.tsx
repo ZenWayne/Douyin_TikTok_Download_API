@@ -41,6 +41,7 @@ const Tools = lazy(() => import('@/pages/Tools'))
 const Library = lazy(() => import('@/pages/Library'))
 const Downloads = lazy(() => import('@/pages/Downloads'))
 const Transcriptions = lazy(() => import('@/pages/Transcriptions'))
+const WorkflowLab = lazy(() => import('@/pages/WorkflowLab'))
 const Watchlist = lazy(() => import('@/pages/Watchlist'))
 const Playground = lazy(() => import('@/pages/Playground'))
 const Logs = lazy(() => import('@/pages/Logs'))
@@ -104,6 +105,8 @@ function ConsoleRoutes() {
         <Route path="/library" component={Library} />
         <Route path="/downloads" component={Downloads} />
         <Route path="/transcriptions" component={Transcriptions} />
+        <Route path="/workflow-lab" component={WorkflowLab} />
+        <Route path="/workflow-lab/:id" component={WorkflowLab} />
         <Route path="/watchlist" component={Watchlist} />
         <Route path="/logs" component={Logs} />
         <Route path="/settings" component={Settings} />

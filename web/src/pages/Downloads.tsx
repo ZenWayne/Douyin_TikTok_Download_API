@@ -19,6 +19,7 @@ import {
   MetricTile,
   PageHeader,
   Select,
+  SendToWorkflowLabButton,
   StatusBadge,
   TranscribeButton,
   type Column,
@@ -1620,6 +1621,7 @@ function Detail({ row }: { row: DownloadRow }) {
         unavailable={unavailableReason}
         existing={row.transcription ?? null}
       />
+      <SendToWorkflowLabButton downloadId={video ? row.id : null} unavailable={unavailableReason} />
 
       {/* The same post as the library holds it: description, tags, author.
           Only when the archive has it - media can outlive its archive row. */}
