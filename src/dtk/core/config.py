@@ -76,6 +76,14 @@ class BootstrapSettings(BaseSettings):
     #: definitions. Kept outside the database so self-hosted R&D tooling needs
     #: no extra schema migration.
     workflow_lab_data_dir: str = "data/workflow_lab"
+    #: Optional override for the media root directory used by Workflow Lab.
+    #: When empty, falls back to DTK_MEDIA_DIR env var and capacity.MEDIA_PATH.
+    workflow_lab_media_dir: str = ""
+    #: Maximum audio file size in bytes sent inline as an ACP audio block.
+    #: Larger files fall back to workspace file-path references.
+    workflow_lab_audio_inline_max_bytes: int = Field(default=10 * 1024 * 1024, ge=1024)
+    #: Timeout in seconds for one Stage 1 ACP transcript prompt turn.
+    workflow_lab_transcript_timeout_seconds: int = Field(default=300, ge=10)
     #: Seconds an idle ACP subprocess stays warm before automatic reclamation.
     acp_idle_timeout_seconds: int = Field(default=300, ge=10)
     #: Seconds a manual ACP permission request waits before auto-cancelling.

@@ -46,7 +46,7 @@ from dtk.api.routes import (
     tools,
     transcriptions,
 )
-from dtk.api.v1 import workflow_lab_acp
+from dtk.api.v1 import workflow_lab, workflow_lab_acp
 from dtk.core.logging import get_logger
 from dtk.mcp import mount as mount_mcp
 
@@ -61,6 +61,7 @@ ROUTERS = (
     ios.router,
     tasks.router,
     workflow_lab_acp.router,
+    workflow_lab.router,
     content.router,
     discovery.router,
     archive.router,

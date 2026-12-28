@@ -190,6 +190,7 @@
       "system": "Health, version and diagnostics.",
       "tasks": "Asynchronous task submission, polling and events.",
       "tools": "Building blocks: link parsing, signing and guest identity minting.",
+      "workflow_lab": "Internal R&D ACP Video Workflow Lab items and Stage 1 timestamped transcript pipeline.",
       "workflow_lab_acp": "Local ACP multimodal agent engine management, session event streams, and permission controls."
     },
     "op": {
@@ -728,6 +729,30 @@
       "workflow_lab_acp_permission_resolve": {
         "summary": "Resolve an ACP permission request",
         "description": "Approve, deny, or cancel a pending session/request_permission prompt."
+      },
+      "workflow_lab_items_create": {
+        "summary": "Create a Workflow Lab item",
+        "description": "Create a Workflow Lab item from an existing download or a Douyin/TikTok post link."
+      },
+      "workflow_lab_items_list": {
+        "summary": "List Workflow Lab items",
+        "description": "List Workflow Lab items newest first with optional platform and Stage 1 status filters."
+      },
+      "workflow_lab_items_get": {
+        "summary": "Get a Workflow Lab item",
+        "description": "Fetch full details for one Workflow Lab item, including media probe and Stage 1 transcript."
+      },
+      "workflow_lab_items_delete": {
+        "summary": "Delete a Workflow Lab item",
+        "description": "Delete a Workflow Lab item, cancel any active Stage 1 run, and clean up its isolated workspace."
+      },
+      "workflow_lab_items_transcribe": {
+        "summary": "Start Stage 1 ACP transcription",
+        "description": "Start Stage 1 ACP multimodal timestamped transcript export asynchronously."
+      },
+      "workflow_lab_items_transcript_update": {
+        "summary": "Update Stage 1 transcript manually",
+        "description": "Validate and save manual edits to an item's Stage 1 timestamped transcript."
       }
     },
     "param": {
@@ -810,7 +835,9 @@
       "ready": "Only identities the scheduler would hand out now: active, or degraded as a fallback. With `serves`, the identities the coverage card counts as able to serve that endpoint.",
       "agent_id": "Identifier of the ACP agent definition.",
       "session_id": "Identifier of the active ACP session.",
-      "after_seq": "Replay buffered events strictly after this sequence number."
+      "after_seq": "Replay buffered events strictly after this sequence number.",
+      "item_id": "UUID of the Workflow Lab item.",
+      "transcript_status": "Filter Workflow Lab items by Stage 1 transcript status."
     },
     "field": {
       "ApiKeyCreate": {
@@ -1034,6 +1061,34 @@
       "AcpPermissionResolveRequest": {
         "decision": "Operator decision for the permission prompt: allow, deny, or cancel.",
         "option_id": "Optional ACP optionId selected from the permission prompt options."
+      },
+      "WorkflowLabItemCreateRequest": {
+        "download_id": "UUID of an existing MediaDownload record containing the watermark-free video.",
+        "source_url": "Douyin or TikTok post link used to locate or trigger a watermark-free download.",
+        "platform": "Target platform when identifying a post by platform and content_id.",
+        "content_id": "Platform post identifier when creating without a download_id or source_url.",
+        "title": "Optional title override for the Workflow Lab item.",
+        "author": "Optional author name override for the Workflow Lab item."
+      },
+      "WorkflowLabTranscribeRequest": {
+        "agent_id": "Identifier of the local ACP agent (built-in or custom) to run Stage 1.",
+        "force": "Re-run Stage 1 even if a previous transcript already exists or stalled."
+      },
+      "TranscriptResult": {
+        "has_speech": "True when spoken dialogue or voiceover is present; false for music-only videos.",
+        "language": "Primary detected language code (e.g. zh, en, und).",
+        "full_text": "Concatenated full spoken transcript across all segments.",
+        "hook_opening_line": "Opening hook line spoken or shown in the first 3 seconds.",
+        "bgm_and_sfx_notes": "Summary of background music style, rhythm beats, and sound effects.",
+        "segments": "Chronologically ordered list of timestamped transcript segments."
+      },
+      "TranscriptSegment": {
+        "start_ms": "Segment start timestamp in milliseconds.",
+        "end_ms": "Segment end timestamp in milliseconds (must be >= start_ms).",
+        "speaker": "Speaker label or role for this segment.",
+        "text": "Spoken voiceover or dialogue text heard in this segment.",
+        "on_screen_caption": "Visible on-screen subtitle or burnt-in caption text.",
+        "audio_cue": "Notable BGM beat drop, sound effect, or vocal tone cue."
       }
     },
     "response": {

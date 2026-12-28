@@ -960,6 +960,107 @@ class CollectionItem(Base):
         return _repr("CollectionItem", collection_id=self.collection_id, content_id=self.content_id)
 
 
+#: Valid lifecycle states for each Workflow Lab analysis stage.
+WORKFLOW_LAB_STAGE_STATUSES: Final[tuple[str, ...]] = (
+    "idle",
+    "pending",
+    "running",
+    "done",
+    "failed",
+    "cancelled",
+)
+
+
+class WorkflowLabItem(Base):
+    """One video tracked through the internal R&D ACP Workflow Lab pipeline.
+
+    Stores source post metadata, controlled local media and workspace references,
+    stage-by-stage state machines (Stage 1 transcript, Stage 2 frame breakdown,
+    Stage 3 capability gap and director skill draft), and structured JSONB outputs.
+    """
+
+    __tablename__ = "workflow_lab_items"
+    __table_args__ = (
+        CheckConstraint(
+            "platform IN ('douyin','tiktok','local')",
+            name="ck_workflow_lab_items_platform",
+        ),
+        CheckConstraint(
+            "transcript_status IN ('idle','pending','running','done','failed','cancelled')",
+            name="ck_workflow_lab_items_transcript_status",
+        ),
+        CheckConstraint(
+            "breakdown_status IN ('idle','pending','running','done','failed','cancelled')",
+            name="ck_workflow_lab_items_breakdown_status",
+        ),
+        CheckConstraint(
+            "skill_status IN ('idle','pending','running','done','failed','cancelled')",
+            name="ck_workflow_lab_items_skill_status",
+        ),
+        Index("ix_workflow_lab_items_created_at", text("created_at DESC")),
+        Index("ix_workflow_lab_items_platform_content", "platform", "content_id"),
+        Index("ix_workflow_lab_items_download_id", "download_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), primary_key=True, server_default=_NEW_UUID
+    )
+    download_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("media_downloads.id", ondelete="SET NULL"), nullable=True, default=None
+    )
+    platform: Mapped[str] = mapped_column(Text)
+    content_id: Mapped[str] = mapped_column(Text)
+    source_url: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
+    title: Mapped[str] = mapped_column(Text, server_default=text("''"), default="")
+    author: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
+    post_metadata: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True, default=None
+    )
+    #: Relative path under the media root pointing to the watermark-free video.
+    media_path: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
+    #: Relative directory under workflow_lab_data_dir holding isolated analysis files.
+    workspace_dir: Mapped[str] = mapped_column(Text)
+    media_probe_json: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True, default=None
+    )
+    acp_agent_id: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
+    active_acp_session_id: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
+    transcript_status: Mapped[str] = mapped_column(
+        Text, server_default=text("'idle'"), default="idle"
+    )
+    breakdown_status: Mapped[str] = mapped_column(
+        Text, server_default=text("'idle'"), default="idle"
+    )
+    skill_status: Mapped[str] = mapped_column(Text, server_default=text("'idle'"), default="idle")
+    transcript_error: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
+    transcript_json: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True, default=None
+    )
+    breakdown_json: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True, default=None
+    )
+    capability_gap_json: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True, default=None
+    )
+    skill_draft_json: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True, default=None
+    )
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, default=None
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=_UTC_NOW)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=_UTC_NOW)
+
+    def __repr__(self) -> str:
+        return _repr(
+            "WorkflowLabItem",
+            id=self.id,
+            platform=self.platform,
+            content_id=self.content_id,
+            transcript_status=self.transcript_status,
+        )
+
+
 #: Every table this module defines, in dependency order. Used by the backup
 #: command and by the tests that compare the ORM against the first migration.
 TABLE_NAMES: Final[tuple[str, ...]] = (
@@ -981,6 +1082,7 @@ TABLE_NAMES: Final[tuple[str, ...]] = (
     "watchlist",
     "collections",
     "collection_items",
+    "workflow_lab_items",
 )
 
 #: Values the corresponding text columns accept, kept beside the models so a
@@ -1004,6 +1106,7 @@ __all__ = [
     "SNAPSHOT_COMPRESSION_AFTER_DAYS",
     "TABLE_NAMES",
     "TASK_STATE_VALUES",
+    "WORKFLOW_LAB_STAGE_STATUSES",
     "ApiKey",
     "AuditLog",
     "Collection",
@@ -1019,4 +1122,5 @@ __all__ = [
     "Task",
     "User",
     "WatchlistEntry",
+    "WorkflowLabItem",
 ]

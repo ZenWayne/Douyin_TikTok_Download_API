@@ -115,6 +115,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        await app.state.workflow_lab_transcripts.shutdown()
         await app.state.acp_manager.shutdown()
         await stop_watcher(app)
         await close_redis()
@@ -168,11 +169,19 @@ def create_app(settings: BootstrapSettings | None = None) -> FastAPI:
     app.state.config = Config.defaults()
     from dtk.workflow_lab.acp.agents import AcpAgentStore
     from dtk.workflow_lab.acp.engine import AcpSessionManager
+    from dtk.workflow_lab.transcript import TranscriptPipelineService
 
     app.state.acp_manager = AcpSessionManager(
         AcpAgentStore(settings.workflow_lab_data_dir),
         idle_timeout_seconds=float(settings.acp_idle_timeout_seconds),
         permission_timeout_seconds=float(settings.acp_permission_timeout_seconds),
+    )
+    app.state.workflow_lab_transcripts = TranscriptPipelineService(
+        app.state.acp_manager,
+        data_dir=settings.workflow_lab_data_dir,
+        media_dir=settings.workflow_lab_media_dir,
+        audio_inline_max_bytes=settings.workflow_lab_audio_inline_max_bytes,
+        transcript_timeout_seconds=float(settings.workflow_lab_transcript_timeout_seconds),
     )
 
     # Order matters: the outermost middleware runs first on the way in, and
