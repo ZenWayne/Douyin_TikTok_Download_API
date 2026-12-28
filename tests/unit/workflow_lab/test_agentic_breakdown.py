@@ -918,6 +918,15 @@ async def test_pipeline_requires_stage1_and_preserves_zoom_on_failure(tmp_path: 
         assert item.breakdown_json["overview_grid_file"] == OVERVIEW_GRID_FILENAME
         assert len(item.breakdown_json["zoom_history"]) == 2
         assert item.breakdown_json["error"]
+
+        # Retrying a failed run clears the stale error while status is pending.
+        restarted = await service.start_breakdown(db, item, agent_id="mock-fail")  # type: ignore[arg-type]
+        assert restarted.breakdown_status == "pending"
+        assert restarted.breakdown_json is not None
+        assert restarted.breakdown_json["error"] is None
+        await service.wait_for_item(item_id, timeout=30.0)
+        assert item.breakdown_status == "failed"
+        assert item.breakdown_json["error"]
     finally:
         await service.shutdown()
         await acp_manager.shutdown()

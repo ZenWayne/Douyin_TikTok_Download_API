@@ -502,6 +502,11 @@ class BreakdownPipelineService:
             item.acp_agent_id = agent_id
             item.active_acp_session_id = None
             item.breakdown_status = "pending"
+            if (
+                isinstance(item.breakdown_json, dict)
+                and item.breakdown_json.get("error") is not None
+            ):
+                item.breakdown_json = {**item.breakdown_json, "error": None}
             item.updated_at = datetime.now(UTC)
             await db.commit()
             await db.refresh(item)
