@@ -49,10 +49,9 @@ downloads/
 .vscode/
 .DS_Store
 
-# 本地 AI 协作产物：留在工作区，不入库
-docs/
-CLAUDE.md
-AGENTS.md
+# 本地 AI 协作产物与 Baton 运行期目录
+.worktree/
+test-results/
 GEMINI.md
 .claude/
 .cursor/
@@ -74,3 +73,4 @@ dist/
 # nothing and would be wrong for every architecture but the one that made it.
 /docker/downloader/downloader
 /Depoly_SSH/
+.baton/bin/

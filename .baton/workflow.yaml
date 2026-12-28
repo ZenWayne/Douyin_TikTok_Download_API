@@ -1,0 +1,27 @@
+# Managed project workflow profile for Baton (`baton wf`, `baton init`, `baton workflow sync`).
+schema_version: 1
+project:
+    name: Douyin_TikTok_Download_API
+    default_branch: main
+    tech_stack:
+        - python
+        - node
+remotes:
+    primary: origin
+paths:
+    worktree_dir: .worktree
+    plan_dir: docs/plan/draft
+    review_reports_dir: test-results/reviews
+    dev_rules: docs/dev-rules/README.md
+commands:
+    execution_policy: local
+    build: npm --prefix web run verify
+    test_targeted: uv run pytest tests/unit -q
+    test_full: uv run pytest tests/unit tests/replay -q && npm --prefix web run verify
+    lint: uv run ruff check src tests && uv run ruff format --check src tests && uv run mypy && git diff --check
+defaults:
+    dev_review_rounds: 3
+    design_review_rounds: 3
+review: {}
+workflow_overlay:
+    dir: docs/workflow
