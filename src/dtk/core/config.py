@@ -84,6 +84,12 @@ class BootstrapSettings(BaseSettings):
     workflow_lab_audio_inline_max_bytes: int = Field(default=10 * 1024 * 1024, ge=1024)
     #: Timeout in seconds for one Stage 1 ACP transcript prompt turn.
     workflow_lab_transcript_timeout_seconds: int = Field(default=300, ge=10)
+    #: Timeout in seconds for one Stage 2 Agentic frame breakdown prompt turn.
+    workflow_lab_breakdown_timeout_seconds: int = Field(default=600, ge=10)
+    #: Maximum dynamic frames extracted in a single MCP extract_frames_range call.
+    workflow_lab_max_frames_per_call: int = Field(default=24, ge=1, le=60)
+    #: Maximum total dynamic frames extracted across one Stage 2 session.
+    workflow_lab_max_total_frames: int = Field(default=96, ge=4, le=500)
     #: Seconds an idle ACP subprocess stays warm before automatic reclamation.
     acp_idle_timeout_seconds: int = Field(default=300, ge=10)
     #: Seconds a manual ACP permission request waits before auto-cancelling.
