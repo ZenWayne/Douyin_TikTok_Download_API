@@ -301,6 +301,12 @@ async def _run_media_command(
             f"{tool_name} timed out after {timeout:.0f}s",
             details={"tool": tool_name, "timeout_seconds": timeout},
         ) from exc
+    except BaseException:
+        with contextlib.suppress(ProcessLookupError):
+            proc.kill()
+        with contextlib.suppress(Exception):
+            await proc.wait()
+        raise
 
     if proc.returncode != 0:
         stderr_tail = stderr.decode("utf-8", errors="replace").strip()[-STDERR_DIAGNOSTIC_LIMIT:]
@@ -434,7 +440,7 @@ async def extract_mono_audio(
             tool_name="ffmpeg",
         )
         os.replace(tmp_audio, audio_output)
-    except Exception:
+    except BaseException:
         with contextlib.suppress(OSError):
             tmp_audio.unlink()
         raise

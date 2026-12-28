@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import subprocess
@@ -31,6 +32,7 @@ from dtk.workflow_lab.media import (
     POST_META_FILENAME,
     TRANSCRIPT_FILENAME,
     VIDEO_FILENAME,
+    MediaProbeResult,
     extract_mono_audio,
     prepare_item_workspace,
     probe_video,
@@ -110,6 +112,9 @@ MOCK_TRANSCRIPT_ACP_SCRIPT = textwrap.dedent(
                 sys.stderr.write("simulated crash during transcription\\n")
                 sys.stderr.flush()
                 sys.exit(2)
+            if MODE == "slow":
+                import time
+                time.sleep(10)
 
             if MODE == "silent":
                 payload = {
@@ -444,6 +449,55 @@ class TestMediaProbeAndAudio:
         with pytest.raises(InvalidParam):
             resolve_media_file(media_root, "/etc/passwd")
 
+    async def test_extract_mono_audio_cancellation_kills_subprocess_and_removes_tmp(
+        self,
+        synthetic_videos: dict[str, Path],
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        import dtk.workflow_lab.media as media_mod
+
+        workspace = tmp_path / "workspaces" / "item-cancel-ffmpeg"
+        workspace.mkdir(parents=True, exist_ok=True)
+        started = asyncio.Event()
+        killed = False
+
+        class _SlowProc:
+            returncode: int | None = None
+
+            async def communicate(self) -> tuple[bytes, bytes]:
+                started.set()
+                await asyncio.sleep(30)
+                return b"", b""
+
+            def kill(self) -> None:
+                nonlocal killed
+                killed = True
+                self.returncode = -9
+
+            async def wait(self) -> int:
+                return -9
+
+        async def _fake_exec(*args: Any, **kwargs: Any) -> _SlowProc:
+            _ = kwargs
+            # Create the temp output file to verify cleanup on CancelledError.
+            Path(str(args[-1])).write_bytes(b"partial-mp3")
+            return _SlowProc()
+
+        monkeypatch.setattr(media_mod.asyncio, "create_subprocess_exec", _fake_exec)
+        probe = MediaProbeResult(has_audio=True)
+        task = asyncio.create_task(
+            extract_mono_audio(synthetic_videos["with_audio"], workspace, probe=probe)
+        )
+        await asyncio.wait_for(started.wait(), timeout=5.0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        assert killed is True
+        assert list(workspace.glob("*.tmp")) == []
+        assert not (workspace / AUDIO_FILENAME).exists()
+
 
 class TestTranscriptSchemaAndExtraction:
     def test_segment_rejects_inverted_timestamps(self) -> None:
@@ -713,6 +767,95 @@ class TestTranscriptPipeline:
             await service.shutdown()
             await manager.shutdown()
 
+    async def test_retry_clears_stale_session_and_cancel_closes_active_session(
+        self,
+        synthetic_videos: dict[str, Path],
+        mock_acp_script: Path,
+        tmp_path: Path,
+    ) -> None:
+        data_dir = tmp_path / "lab"
+        manager = AcpSessionManager(AcpAgentStore(data_dir))
+        await self._register_mock_agent(
+            manager,
+            agent_id="mock-good",
+            script=mock_acp_script,
+            env={"MOCK_CAP_AUDIO": "1", "MOCK_MODE": "file"},
+        )
+        await self._register_mock_agent(
+            manager,
+            agent_id="mock-slow",
+            script=mock_acp_script,
+            env={"MOCK_CAP_AUDIO": "1", "MOCK_MODE": "slow"},
+        )
+        fake_db = _FakeDatabase()
+        item = self._seed_item(fake_db, media_rel="douyin/author1/1001/video.mp4")
+
+        service = TranscriptPipelineService(
+            manager,
+            data_dir=data_dir,
+            media_dir=str(synthetic_videos["root"]),
+            session_factory=fake_db.session_scope,
+        )
+        try:
+            async with fake_db.session_scope() as session:
+                await service.start_transcription(session, item, agent_id="mock-good")
+            await service.wait_for_item(item.id, timeout=20.0)
+            first_session_id = item.active_acp_session_id
+            assert first_session_id is not None
+
+            # Starting a forced re-run clears active_acp_session_id and closes old session.
+            async with fake_db.session_scope() as session:
+                restarted = await service.start_transcription(
+                    session, item, agent_id="mock-slow", force=True
+                )
+            assert restarted.active_acp_session_id is None
+            assert first_session_id not in manager._sessions
+
+            # Wait until the slow run has created its ACP session and entered running state.
+            for _ in range(50):
+                if item.transcript_status == "running" and item.active_acp_session_id:
+                    break
+                await asyncio.sleep(0.05)
+            second_session_id = item.active_acp_session_id
+            assert second_session_id is not None
+
+            # Cancel without passing session_id; task cleanup must still close the ACP session.
+            await service.cancel_item(item.id, session_id=None)
+            assert item.transcript_status == "cancelled"
+            assert second_session_id not in manager._sessions
+        finally:
+            await service.shutdown()
+            await manager.shutdown()
+
+    async def test_manual_edit_rejected_while_pending(
+        self,
+        synthetic_videos: dict[str, Path],
+        tmp_path: Path,
+    ) -> None:
+        data_dir = tmp_path / "lab"
+        manager = AcpSessionManager(AcpAgentStore(data_dir))
+        fake_db = _FakeDatabase()
+        item = self._seed_item(fake_db, media_rel="douyin/author1/1001/video.mp4")
+        item.transcript_status = "pending"
+
+        service = TranscriptPipelineService(
+            manager,
+            data_dir=data_dir,
+            media_dir=str(synthetic_videos["root"]),
+            session_factory=fake_db.session_scope,
+        )
+        try:
+            async with fake_db.session_scope() as session:
+                with pytest.raises(InvalidParam, match="running"):
+                    await service.save_manual_transcript(
+                        session,
+                        item,
+                        {"has_speech": False, "bgm_and_sfx_notes": "blocked"},
+                    )
+        finally:
+            await service.shutdown()
+            await manager.shutdown()
+
 
 class TestWorkflowLabRestApi:
     async def test_crud_transcribe_manual_edit_and_delete(
@@ -932,6 +1075,83 @@ class TestWorkflowLabRestApi:
                 assert data["platform"] == "douyin"
                 assert data["content_id"] == "7355123456789012345"
                 assert data["media_ready"] is False
+        finally:
+            await app.state.workflow_lab_transcripts.shutdown()
+            await app.state.acp_manager.shutdown()
+
+    async def test_create_skips_partial_download_without_video(
+        self,
+        synthetic_videos: dict[str, Path],
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        data_dir = tmp_path / "lab"
+        app = create_app(_make_settings(data_dir, synthetic_videos["root"]))
+        fake_db = _FakeDatabase()
+        now = datetime.now(UTC)
+
+        # Latest download is partial and contains only a cover image, no video file.
+        partial_dl_id = uuid.uuid4()
+        fake_db.downloads[partial_dl_id] = MediaDownload(
+            id=partial_dl_id,
+            platform="douyin",
+            content_id="7355123456789019999",
+            author_uid="u1",
+            state="partial",
+            directory="douyin/u1/7355123456789019999",
+            files=[{"name": "cover.jpg", "kind": "cover", "state": "done"}],
+            created_at=now,
+            finished_at=now,
+        )
+
+        triggered_dl_id = uuid.uuid4()
+
+        async def _fake_start(
+            session: Any,
+            *,
+            config: Any,
+            downloader_configured: bool,
+            url: str | None,
+            platform: Platform | None,
+            content_id: str | None,
+            requested_by: uuid.UUID | None = None,
+            **kwargs: Any,
+        ) -> download_requests.DownloadStart:
+            _ = (config, downloader_configured, url, platform, content_id, requested_by, kwargs)
+            dl = MediaDownload(
+                id=triggered_dl_id,
+                platform="douyin",
+                content_id="7355123456789019999",
+                author_uid="u1",
+                state="queued",
+                directory="douyin/u1/7355123456789019999",
+                created_at=now,
+            )
+            session.add(dl)
+            return download_requests.DownloadStart(
+                download_id=triggered_dl_id,
+                task_id=uuid.uuid4(),
+                state="queued",
+                directory=dl.directory,
+            )
+
+        import dtk.api.middleware as api_middleware
+
+        monkeypatch.setattr(api_middleware, "session_scope", fake_db.session_scope)
+        monkeypatch.setattr(download_requests, "start", _fake_start)
+        app.dependency_overrides[enforce_rate_limit] = lambda: _make_principal(UserRole.OPERATOR)
+
+        transport = httpx.ASGITransport(app=app)
+        try:
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                resp = await client.post(
+                    "/api/v1/workflow-lab/items",
+                    json={"source_url": "https://www.douyin.com/video/7355123456789019999"},
+                )
+                assert resp.status_code == 201
+                data = resp.json()["data"]
+                assert data["download_id"] == str(triggered_dl_id)
+                assert data["download_id"] != str(partial_dl_id)
         finally:
             await app.state.workflow_lab_transcripts.shutdown()
             await app.state.acp_manager.shutdown()

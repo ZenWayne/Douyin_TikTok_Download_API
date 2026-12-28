@@ -140,7 +140,7 @@ async def _find_latest_completed_download(
     *,
     platform: str,
     content_id: str,
-) -> MediaDownload | None:
+) -> tuple[MediaDownload, str] | None:
     stmt = (
         select(MediaDownload)
         .where(
@@ -150,10 +150,14 @@ async def _find_latest_completed_download(
             MediaDownload.files_removed_at.is_(None),
         )
         .order_by(MediaDownload.finished_at.desc(), MediaDownload.created_at.desc())
-        .limit(1)
+        .limit(10)
     )
     result = await db.execute(stmt)
-    return result.scalar_one_or_none()
+    for candidate in result.scalars().all():
+        video_rel = find_download_video_relative_path(candidate)
+        if video_rel is not None:
+            return candidate, video_rel
+    return None
 
 
 async def _get_item_or_404(db: AsyncSession, item_id: uuid.UUID) -> WorkflowLabItem:
@@ -211,15 +215,14 @@ async def create_workflow_lab_item(
         platform_str = target_platform.value
         content_id_str = target_content_id
 
-        existing_dl = await _find_latest_completed_download(
+        existing_match = await _find_latest_completed_download(
             db,
             platform=platform_str,
             content_id=content_id_str,
         )
-        if existing_dl is not None:
-            download = existing_dl
-            download_id = existing_dl.id
-            media_path = find_download_video_relative_path(existing_dl)
+        if existing_match is not None:
+            download, media_path = existing_match
+            download_id = download.id
         else:
             started = await download_requests.start(
                 db,

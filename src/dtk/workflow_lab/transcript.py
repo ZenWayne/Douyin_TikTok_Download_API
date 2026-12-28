@@ -318,12 +318,18 @@ class TranscriptPipelineService:
             media_root = resolve_media_root(self.media_dir)
             resolve_media_file(media_root, media_rel)
 
+            previous_session_id = item.active_acp_session_id
             item.acp_agent_id = agent_id
+            item.active_acp_session_id = None
             item.transcript_status = "pending"
             item.transcript_error = None
             item.updated_at = datetime.now(UTC)
             await db.commit()
             await db.refresh(item)
+
+            if previous_session_id:
+                with contextlib.suppress(Exception):
+                    await self.acp_manager.close_session(previous_session_id)
 
             task = asyncio.create_task(
                 self._run_transcription_task(item.id, agent_id),
@@ -332,8 +338,9 @@ class TranscriptPipelineService:
             self._tasks[item.id] = task
             item_key = item.id
 
-            def _cleanup(_completed: asyncio.Task[None]) -> None:
-                self._tasks.pop(item_key, None)
+            def _cleanup(completed: asyncio.Task[None]) -> None:
+                if self._tasks.get(item_key) is completed:
+                    self._tasks.pop(item_key, None)
 
             task.add_done_callback(_cleanup)
 
@@ -382,11 +389,6 @@ class TranscriptPipelineService:
         payload: Mapping[str, Any] | TranscriptResult,
     ) -> WorkflowLabItem:
         """Validate and persist operator-edited transcript JSON and sync workspace file."""
-        if self.is_running(item.id) or item.transcript_status == "running":
-            raise InvalidParam(
-                "cannot edit transcript while Stage 1 transcription is running",
-                details={"item_id": str(item.id)},
-            )
         try:
             validated = (
                 payload
@@ -399,17 +401,24 @@ class TranscriptPipelineService:
                 details={"field": "transcript"},
             ) from exc
 
-        serialized = validated.model_dump(mode="json")
-        item.transcript_json = serialized
-        item.transcript_status = "done"
-        item.transcript_error = None
-        item.updated_at = datetime.now(UTC)
-        await db.commit()
-        await db.refresh(item)
+        async with self._lock:
+            if self.is_running(item.id) or item.transcript_status in ("pending", "running"):
+                raise InvalidParam(
+                    "cannot edit transcript while Stage 1 transcription is running",
+                    details={"item_id": str(item.id)},
+                )
 
-        workspace_dir = resolve_workspace_dir(self.data_dir, item.workspace_dir)
-        workspace_dir.mkdir(parents=True, exist_ok=True)
-        atomic_write_json(workspace_dir / TRANSCRIPT_FILENAME, serialized)
+            serialized = validated.model_dump(mode="json")
+            item.transcript_json = serialized
+            item.transcript_status = "done"
+            item.transcript_error = None
+            item.updated_at = datetime.now(UTC)
+            await db.commit()
+            await db.refresh(item)
+
+            workspace_dir = resolve_workspace_dir(self.data_dir, item.workspace_dir)
+            workspace_dir.mkdir(parents=True, exist_ok=True)
+            atomic_write_json(workspace_dir / TRANSCRIPT_FILENAME, serialized)
         return item
 
     async def _run_transcription_task(self, item_id: uuid.UUID, agent_id: str) -> None:
@@ -470,6 +479,8 @@ class TranscriptPipelineService:
             async with self._session_factory() as db:
                 item = await db.get(WorkflowLabItem, item_id)
                 if item is None:
+                    with contextlib.suppress(Exception):
+                        await self.acp_manager.close_session(session_id)
                     return
                 item.media_probe_json = probe.model_dump(mode="json")
                 item.active_acp_session_id = session_id
@@ -538,6 +549,8 @@ class TranscriptPipelineService:
             if session_id:
                 with contextlib.suppress(Exception):
                     await self.acp_manager.cancel_session(session_id)
+                with contextlib.suppress(Exception):
+                    await self.acp_manager.close_session(session_id)
             with contextlib.suppress(Exception):
                 await self._mark_terminal(
                     item_id, status="cancelled", error="transcription cancelled"
