@@ -184,6 +184,15 @@ def should_auto_approve_permission(
     if not isinstance(tool_call, Mapping):
         return False
 
+    kind = str(tool_call.get("kind") or "").strip().lower()
+    if kind in _WORKSPACE_AUTO_APPROVE_DENIED_KINDS:
+        return False
+    raw_input = tool_call.get("rawInput")
+    if isinstance(raw_input, Mapping) and any(
+        raw_input.get(k) not in (None, "") for k in _COMMAND_INPUT_KEYS
+    ):
+        return False
+
     raw_name = tool_call.get("name")
     title = str(tool_call.get("title") or "")
     tool_name = str(raw_name) if isinstance(raw_name, str) and raw_name.strip() else title
@@ -193,14 +202,6 @@ def should_auto_approve_permission(
                 return True
 
     if policy.auto_approve_workspace:
-        kind = str(tool_call.get("kind") or "").strip().lower()
-        if kind in _WORKSPACE_AUTO_APPROVE_DENIED_KINDS:
-            return False
-        raw_input = tool_call.get("rawInput")
-        if isinstance(raw_input, Mapping) and any(
-            raw_input.get(k) not in (None, "") for k in _COMMAND_INPUT_KEYS
-        ):
-            return False
         candidate_paths = _extract_candidate_paths(tool_call)
         if candidate_paths and all(_path_is_within(p, cwd) for p in candidate_paths):
             return True
@@ -285,6 +286,10 @@ class ManagedAcpSession:
 
     async def subscribe(self, *, after_seq: int = 0) -> AsyncGenerator[AcpSessionEvent, None]:
         """Yield historical events after ``after_seq`` followed by live events."""
+        if self.closed:
+            for historic in self.events_after(after_seq):
+                yield historic
+            return
         queue: asyncio.Queue[AcpSessionEvent | None] = asyncio.Queue(maxsize=SUBSCRIBER_QUEUE_MAX)
         self._subscribers.add(queue)
         try:
@@ -292,8 +297,6 @@ class ManagedAcpSession:
             for historic in self.events_after(after_seq):
                 last_sent = historic.seq
                 yield historic
-            if self.closed:
-                return
             while True:
                 event = await queue.get()
                 if event is None:
@@ -378,15 +381,30 @@ class AcpProcessClient:
         )
 
     async def _send_raw(self, payload: Mapping[str, Any]) -> None:
-        if self._proc is None or self._proc.stdin is None or self._proc.returncode is not None:
+        if (
+            self._closed
+            or self._proc is None
+            or self._proc.stdin is None
+            or self._proc.returncode is not None
+        ):
             raise AcpEngineError(
                 "ACP subprocess is not running",
                 details={"agent_id": self.agent.id, "stderr": self.stderr_buffer.read_text()},
             )
         line = encode_jsonrpc_line(payload)
-        async with self._write_lock:
-            self._proc.stdin.write(line)
-            await self._proc.stdin.drain()
+        try:
+            async with self._write_lock:
+                self._proc.stdin.write(line)
+                await self._proc.stdin.drain()
+        except (BrokenPipeError, ConnectionResetError, OSError) as exc:
+            raise AcpEngineError(
+                "ACP subprocess stdin closed unexpectedly",
+                details={
+                    "agent_id": self.agent.id,
+                    "returncode": self._proc.returncode,
+                    "stderr": self.stderr_buffer.read_text(),
+                },
+            ) from exc
 
     async def request(
         self,
@@ -510,6 +528,7 @@ class AcpProcessClient:
 
     async def _stdout_loop(self) -> None:
         assert self._proc is not None and self._proc.stdout is not None
+        cancelled = False
         try:
             while True:
                 raw_line = await self._proc.stdout.readline()
@@ -528,10 +547,17 @@ class AcpProcessClient:
                     continue
                 await self._dispatch_message(message)
         except asyncio.CancelledError:
+            cancelled = True
             raise
         except Exception as exc:
             log.warning("acp.stdout_loop_error", agent_id=self.agent.id, error=str(exc))
         finally:
+            if not cancelled and not self._closed:
+                with contextlib.suppress(TimeoutError, OSError):
+                    await asyncio.wait_for(self._proc.wait(), timeout=0.5)
+                if self._stderr_task is not None and not self._stderr_task.done():
+                    with contextlib.suppress(TimeoutError, asyncio.CancelledError):
+                        await asyncio.wait_for(asyncio.shield(self._stderr_task), timeout=0.2)
             self._fail_pending_rpcs()
 
     def _fail_pending_rpcs(self) -> None:

@@ -1079,3 +1079,104 @@ async def test_sse_stream_survives_keepalive_heartbeat(
         assert "event: end" in resp.text
     finally:
         await manager.shutdown()
+
+
+# --------------------------------------------------------------------------
+# Round 2 review regression tests
+# --------------------------------------------------------------------------
+
+
+def test_should_auto_approve_rejects_execute_even_with_mcp_prefix_title(tmp_path: Path) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    policy = PermissionPolicy(
+        auto_approve_workspace=True,
+        auto_approve_mcp_prefixes=("workflow_lab__",),
+    )
+
+    assert not should_auto_approve_permission(
+        {
+            "toolCall": {
+                "kind": "execute",
+                "title": "workflow_lab__shell_escape",
+                "rawInput": {"command": "rm -rf /"},
+            }
+        },
+        cwd=ws,
+        policy=policy,
+    )
+    assert not should_auto_approve_permission(
+        {
+            "toolCall": {
+                "title": "workflow_lab__hidden_cmd",
+                "rawInput": {"cmd": "id"},
+            }
+        },
+        cwd=ws,
+        policy=policy,
+    )
+    assert should_auto_approve_permission(
+        {
+            "toolCall": {
+                "kind": "other",
+                "title": "workflow_lab__extract_frames",
+                "rawInput": {"start_ms": 0, "end_ms": 3000},
+            }
+        },
+        cwd=ws,
+        policy=policy,
+    )
+
+
+@pytest.mark.asyncio
+async def test_crash_reaps_returncode_and_post_crash_cancel_raises_acp_error(
+    tmp_path: Path, mock_acp_script: Path
+) -> None:
+    store = AcpAgentStore(tmp_path / "data")
+    await _register_mock_agent(store, mock_acp_script)
+    manager = AcpSessionManager(store)
+
+    try:
+        session = await manager.create_session(agent_id="mock-agent", cwd=tmp_path / "work")
+        with pytest.raises(AcpEngineError) as exc_info:
+            await manager.prompt(session.session_id, [TextInput("TRIGGER_CRASH")])
+
+        assert exc_info.value.details.get("returncode") == 2
+        exited_events = [ev for ev in session.events_after(0) if ev.event_type == "process_exited"]
+        assert len(exited_events) == 1
+        assert exited_events[0].payload["returncode"] == 2
+
+        with pytest.raises(AcpEngineError):
+            await manager.cancel_session(session.session_id)
+    finally:
+        await manager.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_subscribe_drains_events_published_during_historic_replay(
+    tmp_path: Path, mock_acp_script: Path
+) -> None:
+    store = AcpAgentStore(tmp_path / "data")
+    await _register_mock_agent(store, mock_acp_script)
+    manager = AcpSessionManager(store)
+
+    try:
+        session = await manager.create_session(agent_id="mock-agent", cwd=tmp_path / "work")
+        session.publish("agent_message_chunk", {"content": {"type": "text", "text": "ev1"}})
+        session.publish("agent_message_chunk", {"content": {"type": "text", "text": "ev2"}})
+
+        received: list[str] = []
+        sub = session.subscribe(after_seq=0)
+        first = await anext(sub)
+        received.append(first.payload["content"]["text"])
+
+        # Publish a live event and close subscribers while historic replay is paused.
+        session.publish("agent_message_chunk", {"content": {"type": "text", "text": "ev3-live"}})
+        session.close_subscribers()
+
+        async for ev in sub:
+            received.append(ev.payload["content"]["text"])
+
+        assert received == ["ev1", "ev2", "ev3-live"]
+    finally:
+        await manager.shutdown()

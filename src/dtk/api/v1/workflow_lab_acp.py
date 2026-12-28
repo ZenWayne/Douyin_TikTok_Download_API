@@ -206,9 +206,10 @@ async def stream_acp_session_events(
         except asyncio.CancelledError:
             raise
         finally:
-            if pending_next is not None and not pending_next.done():
-                pending_next.cancel()
-                with contextlib.suppress(asyncio.CancelledError, StopAsyncIteration):
+            if pending_next is not None:
+                if not pending_next.done():
+                    pending_next.cancel()
+                with contextlib.suppress(asyncio.CancelledError, StopAsyncIteration, Exception):
                     await pending_next
             await subscription.aclose()
             log.debug("acp.sse_closed", session_id=session_id)
