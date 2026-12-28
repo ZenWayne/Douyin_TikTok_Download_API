@@ -721,5 +721,19 @@ async def test_skill_studio_rest_endpoints_end_to_end(
         ok_zip_resp = await client.get(f"/api/v1/workflow-lab/items/{item_id}/skill-draft.zip")
         assert ok_zip_resp.status_code == 200
 
+        # 9. PUT /skill-draft recovers skill_status from failed/cancelled to done
+        for prior_status in ("failed", "cancelled"):
+            item.skill_status = prior_status
+            item.skill_draft_json = {"error": "previous Stage 3 failure"}
+            recover_resp = await client.put(
+                f"/api/v1/workflow-lab/items/{item_id}/skill-draft",
+                json={"slug": "hook-product-director", "files": fixed_files},
+            )
+            assert recover_resp.status_code == 200
+            recover_data = recover_resp.json()["data"]
+            assert recover_data["skill_status"] == "done"
+            assert recover_data["skill_error"] is None
+            assert recover_data["skill_draft"]["validation"]["valid"] is True
+
     await skill_studio.shutdown()
     await acp_manager.shutdown()

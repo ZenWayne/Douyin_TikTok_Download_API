@@ -472,8 +472,7 @@ class SkillStudioService:
             atomic_write_json(workspace_dir / SKILL_DRAFT_FILENAME, payload.model_dump())
 
             item.skill_draft_json = payload.model_dump()
-            if item.skill_status == "idle":
-                item.skill_status = "done"
+            item.skill_status = "done"
             item.updated_at = datetime.now(UTC)
             await db.commit()
             await db.refresh(item)
